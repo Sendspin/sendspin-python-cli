@@ -458,6 +458,10 @@ Hooks receive these environment variables:
 - `SENDSPIN_CLIENT_ID` - Client identifier
 - `SENDSPIN_CLIENT_NAME` - Client friendly name
 
+### Seeking
+
+In the TUI, press Shift+Left to jump back 10 seconds and Shift+Right to jump forward 10 seconds. Seeking only works when the server allows it for the current media, which live streams often don't.
+
 ### Visualizer
 
 The TUI includes a real-time audio visualizer driven by the `visualizer@v1` role. All analysis is computed on the server and streamed to the TUI, time-aligned to the audio playhead. It shows:

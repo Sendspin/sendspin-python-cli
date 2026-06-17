@@ -21,6 +21,19 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+_SHIFT_LEFT = "\x1b[1;2D"
+_SHIFT_RIGHT = "\x1b[1;2C"
+
+
+def read_key() -> str:
+    """Read one key press, completing the escape sequences that readchar cuts short."""
+    key = readchar.readkey()
+    if key == "\x1b[1;":
+        # Control sequences end with a byte from @ to ~.
+        while not "@" <= key[-1] <= "~":
+            key += readchar.readchar()
+    return key
+
 
 class CommandHandler:
     """Handles keyboard commands."""
@@ -90,6 +103,14 @@ class CommandHandler:
         client = self._get_client()
         if client is not None:
             await client.send_group_command(MediaCommand.MUTE, mute=muted)
+
+    async def seek_relative(self, offset_ms: int) -> None:
+        """Seek relative to the current position by a signed millisecond offset."""
+        if MediaCommand.SEEK_RELATIVE not in self._state.supported_commands:
+            return
+        client = self._get_client()
+        if client is not None:
+            await client.send_group_command(MediaCommand.SEEK_RELATIVE, offset_ms=offset_ms)
 
     async def cycle_repeat(self) -> None:
         """Cycle repeat mode: OFF -> ALL -> ONE -> OFF."""
@@ -189,6 +210,8 @@ async def keyboard_loop(
             "next",
             lambda: handler.send_media_command(MediaCommand.NEXT),
         ),
+        _SHIFT_LEFT: ("seek-back", lambda: handler.seek_relative(-10_000)),
+        _SHIFT_RIGHT: ("seek-forward", lambda: handler.seek_relative(10_000)),
         readchar.key.UP: ("up", lambda: handler.change_player_volume(5)),
         readchar.key.DOWN: ("down", lambda: handler.change_player_volume(-5)),
         # Group volume
@@ -204,7 +227,7 @@ async def keyboard_loop(
         """Read keys on a daemon thread and forward them to the event loop."""
         while not stop_reader.is_set():
             try:
-                key = readchar.readkey()
+                key = read_key()
             except KeyboardInterrupt:
                 key = "\x03"
             except Exception:  # noqa: BLE001
