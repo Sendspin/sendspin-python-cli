@@ -23,7 +23,7 @@ When using an explicit app (`daemon`, `serve`, or `player`), put it immediately 
 
 **Install as daemon (Linux):**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Sendspin/sendspin-cli/refs/heads/main/scripts/systemd/install-systemd.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/Sendspin/sendspin-python-cli/refs/heads/main/scripts/systemd/install-systemd.sh | sudo bash
 ```
 
 **With uv:**
@@ -451,7 +451,7 @@ For headless devices like Raspberry Pi, you can install `sendspin daemon` as a s
 
 **Install:**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Sendspin/sendspin-cli/refs/heads/main/scripts/systemd/install-systemd.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/Sendspin/sendspin-python-cli/refs/heads/main/scripts/systemd/install-systemd.sh | sudo bash
 ```
 
 The installer will:
@@ -472,7 +472,7 @@ journalctl -u sendspin -f        # View logs
 
 **Uninstall:**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Sendspin/sendspin-cli/refs/heads/main/scripts/systemd/uninstall-systemd.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/Sendspin/sendspin-python-cli/refs/heads/main/scripts/systemd/uninstall-systemd.sh | sudo bash
 ```
 
 ## Sendspin Party
