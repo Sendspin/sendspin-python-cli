@@ -52,8 +52,8 @@ class _RefreshableLayout:
 # Duration in seconds to highlight a pressed shortcut
 SHORTCUT_HIGHLIGHT_DURATION = 0.15
 REFRESH_COALESCE_DELAY = 1 / 30
-PLAYBACK_REFRESH_INTERVAL = 0.25
-HIGHLIGHT_REFRESH_INTERVAL = 0.05
+PLAYBACK_REFRESH_INTERVAL = 1 / 4
+HIGHLIGHT_REFRESH_INTERVAL = 1 / 20
 VISUALIZER_REFRESH_INTERVAL = 1 / 60
 RESIZE_POLL_INTERVAL = 0.25
 
@@ -71,6 +71,28 @@ class ColorMode(Enum):
             return cls.LIGHT
         return cls.DARK
 
+class CachingPanel(Panel):
+    _measurement: int | None = None
+
+    @classmethod
+    def invalidate_measurement(self) -> None:
+        self._measurement = None
+
+    @classmethod
+    def get_cached_measurement(self) -> "Measurement":
+        return self._measurement
+    
+    @classmethod
+    def set_cached_measurement(self, measurement: "Measurement") -> None:
+        self._measurement = measurement
+
+    def __rich_measure__(
+        self, console: "Console", options: "ConsoleOptions"
+    ) -> "Measurement":
+        if self._measurement is None:
+            self._measurement = super().__rich_measure__(console, options)
+        
+        return self._measurement
 
 # `dim` deliberately omitted: terminals render it ~50% grey, which fails the
 # ≥4.5:1 contrast the spec requires against the artwork backgrounds.
@@ -122,6 +144,8 @@ class UIState:
     # Repeat / Shuffle
     repeat_mode: RepeatMode | None = None
     shuffle: bool | None = None
+
+    panel_height: int | None = None
 
     # Visualizer
     visualizer_enabled: bool = False
@@ -267,6 +291,11 @@ class SendspinUI:
         current_size = (size.width, size.height)
         changed = self._last_console_size is not None and current_size != self._last_console_size
         self._last_console_size = current_size
+        if changed:
+            self._state.panel_height = None
+            for panel in self._panel_cache.values():
+                panel[1].invalidate_measurement()
+
         return changed
 
     async def _refresh_loop(self) -> None:
@@ -304,8 +333,12 @@ class SendspinUI:
         entry = self._panel_cache.get(name)
         if entry is not None and entry[0] == key:
             return entry[1]
+        cached_measurement = None
+        if entry is not None:
+            cached_measurement = entry[1].get_cached_measurement()
         panel = builder()
         self._panel_cache[name] = (key, panel)
+        panel.set_cached_measurement(cached_measurement)
         return panel
 
     def highlight_shortcut(self, shortcut: str) -> None:
@@ -510,13 +543,13 @@ class SendspinUI:
         title: str,
         default_border: str,
         expand: bool = False,
-    ) -> Panel:
+    ) -> CachingPanel:
         """Build a Panel tinted with the current artwork palette when active."""
         border = self._palette_border_style() or default_border
         style = self._palette_panel_style()
         if style is None:
-            return Panel(content, title=title, border_style=border, expand=expand)
-        return Panel(content, title=title, border_style=border, style=style, expand=expand)
+            return CachingPanel(content, title=title, border_style=border, expand=expand)
+        return CachingPanel(content, title=title, border_style=border, style=style, expand=expand)
 
     def _build_progress_bar(self, *, expand: bool = False) -> Panel:
         """Build the progress bar panel."""
@@ -1205,8 +1238,9 @@ class SendspinUI:
 
         # Visualizer: fill remaining terminal space
         if self._state.visualizer_enabled:
-            panel_height = self._measure_layout_height(layout)
-            remaining = self._console.height - panel_height
+            if self._state.panel_height is None:
+                self._state.panel_height = self._measure_layout_height(layout)
+            remaining = self._console.height - self._state.panel_height
             if remaining >= 3:
                 for row in self._build_visualizer_rows(remaining):
                     layout.add_row(row)
