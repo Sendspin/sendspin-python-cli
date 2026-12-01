@@ -338,6 +338,7 @@ class SendspinUI:
             cached_measurement = entry[1].get_cached_measurement()
         panel = builder()
         self._panel_cache[name] = (key, panel)
+        self._state.panel_height = None
         panel.set_cached_measurement(cached_measurement)
         return panel
 
