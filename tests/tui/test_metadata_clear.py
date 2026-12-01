@@ -91,6 +91,19 @@ def test_update_metadata_sets_progress() -> None:
     assert state.track_duration == 5000
 
 
+def test_update_metadata_reports_speed_change() -> None:
+    """A pause that keeps the position still changes what the progress bar draws."""
+    state = AppState()
+    playing = Progress(track_progress=1000, track_duration=5000, playback_speed=1000)
+    paused = Progress(track_progress=1000, track_duration=5000, playback_speed=0)
+    state.update_metadata(SessionUpdateMetadata(timestamp=0, title="Track", progress=playing))
+
+    assert (
+        state.update_metadata(SessionUpdateMetadata(timestamp=1, title="Track", progress=paused))
+        is True
+    )
+
+
 def test_handle_server_state_takes_repeat_and_shuffle_from_controller() -> None:
     """Repeat and shuffle moved from the metadata object to the controller object."""
     state = AppState()
