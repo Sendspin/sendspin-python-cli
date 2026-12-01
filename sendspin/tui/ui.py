@@ -18,6 +18,7 @@ from aiosendspin.models.types import PlaybackStateType, RepeatMode, UndefinedFie
 from aiosendspin.models.visualizer import BeatTiming
 from rich.console import Console, ConsoleOptions, RenderResult
 from rich.live import Live
+from rich.measure import Measurement
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
@@ -71,28 +72,17 @@ class ColorMode(Enum):
             return cls.LIGHT
         return cls.DARK
 
+
 class CachingPanel(Panel):
-    _measurement: int | None = None
+    """Panel that reuses its measurement while the available width stays the same."""
 
-    @classmethod
-    def invalidate_measurement(self) -> None:
-        self._measurement = None
+    _measurement: tuple[int, Measurement] | None = None
 
-    @classmethod
-    def get_cached_measurement(self) -> "Measurement":
-        return self._measurement
-    
-    @classmethod
-    def set_cached_measurement(self, measurement: "Measurement") -> None:
-        self._measurement = measurement
+    def __rich_measure__(self, console: Console, options: ConsoleOptions) -> Measurement:
+        if self._measurement is None or self._measurement[0] != options.max_width:
+            self._measurement = (options.max_width, super().__rich_measure__(console, options))
+        return self._measurement[1]
 
-    def __rich_measure__(
-        self, console: "Console", options: "ConsoleOptions"
-    ) -> "Measurement":
-        if self._measurement is None:
-            self._measurement = super().__rich_measure__(console, options)
-        
-        return self._measurement
 
 # `dim` deliberately omitted: terminals render it ~50% grey, which fails the
 # ≥4.5:1 contrast the spec requires against the artwork backgrounds.
@@ -293,9 +283,6 @@ class SendspinUI:
         self._last_console_size = current_size
         if changed:
             self._state.panel_height = None
-            for panel in self._panel_cache.values():
-                panel[1].invalidate_measurement()
-
         return changed
 
     async def _refresh_loop(self) -> None:
@@ -333,13 +320,9 @@ class SendspinUI:
         entry = self._panel_cache.get(name)
         if entry is not None and entry[0] == key:
             return entry[1]
-        cached_measurement = None
-        if entry is not None:
-            cached_measurement = entry[1].get_cached_measurement()
         panel = builder()
         self._panel_cache[name] = (key, panel)
         self._state.panel_height = None
-        panel.set_cached_measurement(cached_measurement)
         return panel
 
     def highlight_shortcut(self, shortcut: str) -> None:
