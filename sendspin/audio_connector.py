@@ -356,6 +356,8 @@ class AudioStreamHandler:
         self._client_unsubscribers: list[Callable[[], None]] = []
 
         self._volume_controller: VolumeController | None = volume_controller
+        self._pending_external_volume: tuple[int, bool] | None = None
+        self._external_volume_task: asyncio.Task[None] | None = None
         self._chunks_dropping = False
 
     @property
@@ -401,7 +403,9 @@ class AudioStreamHandler:
             muted: Muted state.
         """
         if self._volume_controller is not None:
-            create_task(self._set_external_volume(volume, muted=muted))
+            self._pending_external_volume = (volume, muted)
+            if self._external_volume_task is None or self._external_volume_task.done():
+                self._external_volume_task = create_task(self._apply_external_volume())
             return
 
         if self._audio_worker is not None:
@@ -409,11 +413,18 @@ class AudioStreamHandler:
 
         self._publish_volume_state(volume, muted)
 
-    async def _set_external_volume(self, volume: int, *, muted: bool) -> None:
-        """Apply volume through the external controller and update logical state."""
+    async def _apply_external_volume(self) -> None:
+        """Apply the latest requested volume through the external controller, one at a time."""
         assert self._volume_controller is not None
-        await self._volume_controller.set_state(volume, muted=muted)
-        self._publish_volume_state(volume, muted)
+        while self._pending_external_volume is not None:
+            volume, muted = self._pending_external_volume
+            self._pending_external_volume = None
+            try:
+                await self._volume_controller.set_state(volume, muted=muted)
+            except Exception:
+                logger.exception("Failed to set external volume to %d", volume)
+                continue
+            self._publish_volume_state(volume, muted)
 
     def _publish_volume_state(self, volume: int, muted: bool) -> None:
         """Store and broadcast a new logical volume state if it changed."""
