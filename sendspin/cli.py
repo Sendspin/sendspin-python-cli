@@ -10,6 +10,7 @@ import socket
 import sys
 import traceback
 from collections.abc import Sequence
+from dataclasses import replace
 from importlib.metadata import version
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
@@ -178,10 +179,16 @@ def _add_player_runtime_options(target: ArgumentTarget, *, suppress_defaults: bo
         help="Logging level to use (default: INFO)",
     )
     target.add_argument(
-        "--static-delay-ms",
+        "--output-delay-ms",
         type=float,
         default=default,
         help="Extra playback delay in milliseconds applied after clock sync",
+    )
+    target.add_argument(
+        "--static-delay-ms",
+        type=float,
+        default=default,
+        help=argparse.SUPPRESS,
     )
     target.add_argument(
         "--audio-device",
@@ -215,6 +222,13 @@ def _add_player_runtime_options(target: ArgumentTarget, *, suppress_defaults: bo
         type=arg_str_to_bool,
         metavar="{true,false}",
         help="Enable or disable hardware/system volume control (daemon: on, TUI: off)",
+    )
+    target.add_argument(
+        "--unpaired-access",
+        default=default,
+        type=arg_str_to_bool,
+        metavar="{true,false}",
+        help="Allow servers to play on this client without pairing (default: true)",
     )
     target.add_argument(
         "--manufacturer",
@@ -367,6 +381,11 @@ def _build_parser() -> argparse.ArgumentParser:
         default=1,
         help="Number of server worker processes (default: 1)",
     )
+    serve_parser.add_argument(
+        "--allow-unencrypted",
+        action="store_true",
+        help="Accept older players that don't support encryption",
+    )
 
     # Daemon subcommand
     daemon_parser = subparsers.add_parser(
@@ -405,10 +424,16 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Logging level to use (default: INFO)",
     )
     daemon_parser.add_argument(
-        "--static-delay-ms",
+        "--output-delay-ms",
         type=float,
         default=None,
         help="Extra playback delay in milliseconds applied after clock sync",
+    )
+    daemon_parser.add_argument(
+        "--static-delay-ms",
+        type=float,
+        default=None,
+        help=argparse.SUPPRESS,
     )
     daemon_parser.add_argument(
         "--audio-device",
@@ -451,6 +476,13 @@ def _build_parser() -> argparse.ArgumentParser:
         type=arg_str_to_bool,
         metavar="{true,false}",
         help="Enable or disable hardware/system volume control (daemon: on, TUI: off)",
+    )
+    daemon_parser.add_argument(
+        "--unpaired-access",
+        default=None,
+        type=arg_str_to_bool,
+        metavar="{true,false}",
+        help="Allow servers to play on this client without pairing (default: true)",
     )
     daemon_parser.add_argument(
         "--hook-start",
@@ -686,6 +718,7 @@ async def _run_serve_mode(args: argparse.Namespace) -> int:
         port=args.port,
         name=args.name,
         clients=args.clients or settings.clients,
+        allow_unencrypted=args.allow_unencrypted,
     )
     if args.workers < 1:
         print("Error: --workers must be at least 1")
@@ -721,7 +754,7 @@ async def _run_daemon_mode(
         pairing_store=pairing_store,
         client_name=client_name,
         settings=settings,
-        static_delay_ms=args.static_delay_ms,
+        output_delay_ms=args.output_delay_ms,
         listen_port=args.listen_port,
         use_mpris=args.use_mpris,
         preferred_format=_resolve_preferred_format(args.audio_format, audio_device),
@@ -815,6 +848,13 @@ async def _run_client_mode(args: argparse.Namespace) -> int:
         print("Routing to daemon mode...\n")
         args.command = "daemon"
 
+    # Handle deprecated --static-delay-ms, renamed to --output-delay-ms by the spec.
+    static_delay_ms = getattr(args, "static_delay_ms", None)
+    if static_delay_ms is not None:
+        print("Warning: --static-delay-ms is deprecated. Use --output-delay-ms instead.")
+        if getattr(args, "output_delay_ms", None) is None:
+            args.output_delay_ms = static_delay_ms
+
     is_daemon = args.command == "daemon"
     mode: Literal["tui", "daemon"] = "daemon" if is_daemon else "tui"
     settings_dir = getattr(args, "settings_dir", None)
@@ -831,8 +871,8 @@ async def _run_client_mode(args: argparse.Namespace) -> int:
         args.name = settings.name
     if args.audio_device is None:
         args.audio_device = settings.audio_device
-    if args.static_delay_ms is None and settings.static_delay_ms != 0.0:
-        args.static_delay_ms = settings.static_delay_ms
+    if args.output_delay_ms is None and settings.output_delay_ms != 0.0:
+        args.output_delay_ms = settings.output_delay_ms
     if args.log_level is None:
         args.log_level = settings.log_level or "INFO"
     if is_daemon and getattr(args, "listen_port", None) is None:
@@ -865,6 +905,10 @@ async def _run_client_mode(args: argparse.Namespace) -> int:
         args.product_name = settings.product_name
     if args.interface is None:
         args.interface = settings.interface
+    if args.unpaired_access is None:
+        args.unpaired_access = settings.unpaired_access
+        if not isinstance(args.unpaired_access, bool):
+            raise CLIError("unpaired_access in the settings file must be true or false", 1)
 
     # Set up logging: daemon uses stderr, TUI writes to sendspin.log
     # so log output doesn't interfere with the Rich display.
@@ -878,6 +922,13 @@ async def _run_client_mode(args: argparse.Namespace) -> int:
         handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
         logging.basicConfig(level=log_level, handlers=[handler])
 
+    pairing_config = await pairing_store.get_pairing_config()
+    if pairing_config.unpaired_access_enabled != args.unpaired_access:
+        await pairing_store.store_pairing_config(
+            replace(pairing_config, unpaired_access_enabled=args.unpaired_access)
+        )
+        LOGGER.info("Unpaired access %s", "enabled" if args.unpaired_access else "disabled")
+
     audio_device = resolve_audio_device(args.audio_device)
 
     volume_controller: VolumeController | None = None
@@ -890,7 +941,7 @@ async def _run_client_mode(args: argparse.Namespace) -> int:
         if alsa_info is not None:
             card, element = alsa_info
             LOGGER.info(
-                "Using ALSA mixer volume control: card %d, element %r",
+                "Using ALSA mixer volume control: card %r, element %r",
                 card,
                 element,
             )
@@ -925,7 +976,7 @@ async def _run_client_mode(args: argparse.Namespace) -> int:
         pairing_store=pairing_store,
         client_name=client_name,
         settings=settings,
-        static_delay_ms=args.static_delay_ms,
+        output_delay_ms=args.output_delay_ms,
         use_mpris=args.use_mpris,
         preferred_format=_resolve_preferred_format(args.audio_format, audio_device),
         volume_controller=volume_controller,

@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import qrcode
-from aiosendspin.noise import Identity, InMemoryServerPairingStore
+from aiosendspin.noise import Identity
 from aiosendspin.server import (
     ClientAddedEvent,
     ClientRemovedEvent,
@@ -83,6 +83,7 @@ class ServeConfig:
     port: int = 8927
     name: str = "Sendspin Server"
     clients: list[str] | None = None
+    allow_unencrypted: bool = False
 
 
 def _windows_exception_handler(loop: asyncio.AbstractEventLoop, context: dict[str, object]) -> None:
@@ -124,7 +125,7 @@ async def run_server(config: ServeConfig) -> int:
         loop=event_loop,
         identity=Identity.generate(),
         server_name=config.name,
-        pairing_store=InMemoryServerPairingStore(),
+        allow_unencrypted=config.allow_unencrypted,
     )
 
     client_connected = asyncio.Event()
@@ -298,5 +299,6 @@ async def run_server_multi(config: ServeConfig, *, workers: int, log_level: str)
         name=config.name,
         workers=workers,
         log_level=log_level,
+        allow_unencrypted=config.allow_unencrypted,
     )
     return await coordinator.run()

@@ -7,22 +7,15 @@ import contextlib
 import logging
 import signal
 from dataclasses import dataclass
-from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from aiohttp import ClientError, web
 from aiosendspin.client import ClientListener, PairingSupport, SendspinClient
-from aiosendspin.models.core import GroupUpdateServerPayload, ServerCommandPayload
+from aiosendspin.models.core import ServerCommandPayload
 from aiosendspin.models.player import ClientHelloPlayerSupport, SupportedAudioFormat
+from aiosendspin.noise.driver import HandshakeAbortedError
 from aiosendspin_mpris import MPRIS_AVAILABLE, SendspinMpris
-from aiosendspin.models.types import (
-    Activity,
-    GoodbyeReason,
-    PairAbortReason,
-    PlaybackStateType,
-    PlayerCommand,
-    Roles,
-)
+from aiosendspin.models.types import PairAbortReason, PlayerCommand, Roles
 
 from sendspin.audio_devices import AudioDevice, detect_supported_audio_formats
 from sendspin.audio_connector import AudioStreamHandler
@@ -48,7 +41,7 @@ class DaemonArgs:
     client_name: str
     settings: ClientSettings
     url: str | None = None
-    static_delay_ms: float | None = None
+    output_delay_ms: float | None = None
     listen_port: int = 8928
     use_mpris: bool = True
     preferred_format: SupportedAudioFormat | None = None
@@ -76,16 +69,13 @@ class SendspinDaemon:
         self._audio_handler: AudioStreamHandler | None = None
         self._settings = args.settings
         self._mpris: SendspinMpris | None = None
-        # Currently-applied static delay in milliseconds, mirroring
-        # `SendspinClient.static_delay_ms`. Tracked separately from settings
+        # Currently-applied output delay in milliseconds, mirroring
+        # `SendspinClient.output_delay_ms`. Tracked separately from settings
         # because CLI overrides aren't persisted to settings, so
-        # `settings.static_delay_ms` can lag the value actually given to the client.
-        self._static_delay_ms: float = 0.0
-        self._connection_lock: asyncio.Lock | None = None
+        # `settings.output_delay_ms` can lag the value actually given to the client.
+        self._output_delay_ms: float = 0.0
         self._server_url: str | None = None
-        self._group_update_unsubscribe: Callable[[], None] | None = None
-        self._server_command_unsubscribe: Callable[[], None] | None = None
-        self._pairing_abort_unsubscribe: Callable[[], None] | None = None
+        self._admission_timeout_logged: bool = False
 
     def _create_client(self) -> SendspinClient:
         """Create a new SendspinClient instance."""
@@ -112,25 +102,28 @@ class SendspinDaemon:
             player_support=ClientHelloPlayerSupport(
                 supported_formats=supported_formats,
                 buffer_capacity=32_000_000,
-                supported_commands=[PlayerCommand.VOLUME, PlayerCommand.MUTE],
             ),
-            static_delay_ms=self._static_delay_ms,
-            state_supported_commands=[PlayerCommand.SET_STATIC_DELAY],
+            output_delay_ms=self._output_delay_ms,
+            state_supported_commands=[
+                PlayerCommand.VOLUME,
+                PlayerCommand.MUTE,
+                PlayerCommand.SET_OUTPUT_DELAY,
+            ],
             initial_volume=self._audio_handler.volume,
             initial_muted=self._audio_handler.muted,
         )
 
     def _build_pairing_support(self) -> PairingSupport:
-        """Build pairing-PIN out-channels for headless (log-based) display."""
+        """Build pairing-code out-channels for headless (log-based) display."""
         return PairingSupport(
-            pin_display=self._show_pairing_code,
-            offer_static_pin=True,
+            pairing_code_display=self._show_pairing_code,
+            offer_static_pairing_code=True,
         )
 
-    async def _show_pairing_code(self, code: str | None) -> None:
-        """Log (or clear) the derived dynamic pairing PIN."""
-        if code is not None:
-            logger.info("Pairing required: enter PIN %s on the server.", code)
+    async def _show_pairing_code(self, pairing_code: str | None, *, grouped: str | None) -> None:
+        """Log (or clear) the derived dynamic pairing code."""
+        if grouped is not None:
+            logger.info("Pairing required: enter pairing code %s on the server.", grouped)
 
     def _handle_pairing_abort(self, reason: PairAbortReason) -> None:
         """Log a non-closing pairing abort (e.g. a mismatched code)."""
@@ -154,13 +147,13 @@ class SendspinDaemon:
             loop.add_signal_handler(signal.SIGINT, signal_handler)
             loop.add_signal_handler(signal.SIGTERM, signal_handler)
 
-        # CLI arg overrides settings for static delay
+        # CLI arg overrides settings for output delay
         delay = (
-            self._args.static_delay_ms
-            if self._args.static_delay_ms is not None
-            else self._settings.static_delay_ms
+            self._args.output_delay_ms
+            if self._args.output_delay_ms is not None
+            else self._settings.output_delay_ms
         )
-        self._static_delay_ms = max(0.0, min(5000.0, delay))
+        self._output_delay_ms = max(0.0, min(5000.0, delay))
 
         self._audio_handler = AudioStreamHandler(
             audio_device=self._args.audio_device,
@@ -225,7 +218,10 @@ class SendspinDaemon:
             self._args.listen_port,
         )
 
-        self._connection_lock = asyncio.Lock()
+        await self._seed_last_playback_server()
+        client = self._create_client()
+        self._attach_client(client)
+        client.add_disconnect_listener(self._on_disconnect)
 
         self._listener = ClientListener(
             client_id=self._args.identity.peer_id,
@@ -245,167 +241,90 @@ class SendspinDaemon:
         assert self._audio_handler is not None
         self._client = client
         self._audio_handler.attach_client(client)
-        self._server_command_unsubscribe = client.add_server_command_listener(
-            self._handle_server_command
-        )
-        self._group_update_unsubscribe = client.add_group_update_listener(self._on_group_update)
-        self._pairing_abort_unsubscribe = client.add_pairing_abort_listener(
-            self._handle_pairing_abort
-        )
+        client.add_server_command_listener(self._handle_server_command)
+        client.add_pairing_abort_listener(self._handle_pairing_abort)
         if MPRIS_AVAILABLE and self._args.use_mpris:
             self._mpris = SendspinMpris(client)
             self._mpris.start()
 
-    def _detach_client(self) -> None:
-        """Detach listeners, audio handler, and MPRIS from the current client."""
-        if self._server_command_unsubscribe is not None:
-            self._server_command_unsubscribe()
-            self._server_command_unsubscribe = None
-        if self._group_update_unsubscribe is not None:
-            self._group_update_unsubscribe()
-            self._group_update_unsubscribe = None
-        if self._pairing_abort_unsubscribe is not None:
-            self._pairing_abort_unsubscribe()
-            self._pairing_abort_unsubscribe = None
-        if self._mpris is not None:
-            self._mpris.stop()
-            self._mpris = None
-        if self._audio_handler is not None:
-            self._audio_handler.detach_client()
+    def _on_disconnect(self) -> None:
+        """Reset audio once the admitted connection closes (server-initiated mode)."""
+        create_task(self._handle_disconnect())
 
     async def _handle_disconnect(self) -> None:
         """Reset audio state after a connection drop."""
         if self._audio_handler is not None:
             await self._audio_handler.handle_disconnect()
 
-    def _should_switch_to_new_server(
-        self, old_client: SendspinClient, new_client: SendspinClient
-    ) -> bool:
-        """Decide whether to switch to a new server per the multi-server spec.
+    async def _seed_last_playback_server(self) -> None:
+        """Carry the last-playback server over from settings into the pairing store.
 
-        Assumes both clients have completed their handshake.
+        Before aiosendspin 10 the daemon tracked it in settings; the client now keeps it
+        in the pairing store, where admission reads it to break ties between idle servers.
         """
-        assert new_client.server_info is not None
-
-        # Old client may have disconnected before we acquired the lock.
-        if old_client.server_info is None:
-            return True
-
-        if new_client.server_info.server_id == old_client.server_info.server_id:
-            return True
-
-        new_is_playback = Activity.PLAYBACK in new_client.activities
-        old_is_playback = Activity.PLAYBACK in old_client.activities
-
-        if new_is_playback:
-            return True
-        if old_is_playback:
-            return False
-
-        # Both 'discovery' — prefer last played server.
-        if self._settings.last_played_server_id == new_client.server_info.server_id:
-            return True
-
-        return False
-
-    def _on_group_update(self, payload: GroupUpdateServerPayload) -> None:
-        """Track last played server for multi-server arbitration."""
-        if payload.playback_state != PlaybackStateType.PLAYING:
-            return
-        if self._client is None or self._client.server_info is None:
-            return
-        server_id = self._client.server_info.server_id
-        if self._settings.last_played_server_id != server_id:
-            self._settings.update(last_played_server_id=server_id)
+        legacy = self._settings.last_played_server_id
+        store = self._args.pairing_store
+        if legacy is not None and await store.get_last_playback_server_id() is None:
+            await store.set_last_playback_server_id(legacy)
 
     async def _handle_server_connection(self, ws: web.WebSocketResponse) -> None:
-        """Handle an incoming server connection.
+        """Hand an incoming server connection to the client and follow its admission.
 
-        ``SendspinClient.attach_websocket()`` now blocks for the connection's
-        entire lifetime once admitted (it only returns when the connection
-        closes), so it's driven as a background task here and ``client.connected``
-        is polled to learn when admission completes — the same pattern
-        aiosendspin's own tests use for server-initiated dials.
+        ``attach_websocket`` brings the connection up and arbitrates it against the
+        current one. It returns early when the connection is rejected or fails bring-up;
+        once admitted, it blocks until the connection closes. aiosendspin reports no
+        event when an admitted connection displaces another, so a new ``server_info``
+        object on the client is what shows this connection got in. The old server's
+        audio is dropped then, before the new server can start a stream.
         """
         logger.info("Server connected")
-        assert self._audio_handler is not None
-        assert self._connection_lock is not None
-        assert self._settings is not None
+        client = self._client
+        assert client is not None
 
-        client = self._create_client()
+        previous = client.server_info
         attach_task = create_task(client.attach_websocket(ws))
-
-        try:
-            async with asyncio.timeout(30):
-                while not client.connected and not attach_task.done():
-                    await asyncio.sleep(0.01)
-        except TimeoutError:
-            logger.warning("Handshake with server timed out")
-            attach_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await attach_task
+        while not attach_task.done():
+            current = client.server_info
+            if current is not None and current is not previous:
+                break
+            await asyncio.sleep(0.01)
+        else:
+            self._log_unadmitted_connection(attach_task)
             return
 
-        if not client.connected:
-            # attach_task finished without admitting — either rejected/failed bring-up
-            # (raises, logged below) or its own internal handshake timeout elapsed
-            # (aiosendspin catches that internally and returns normally, so there's no
-            # exception to report; without this the whole attempt is silent).
-            exc = attach_task.exception() if attach_task.done() else None
-            if exc is not None:
-                logger.warning("Handshake with server failed: %s", exc)
-            else:
-                logger.info(
-                    "Incoming connection did not complete admission "
-                    "(handshake timed out or was aborted); waiting for a retry."
-                )
-            return
+        # Reaching here means the connection was admitted: re-arm the
+        # first-time info log so a later wedged spell is visible again.
+        self._admission_timeout_logged = False
+        assert current is not None
+        activities = [a.value for a in client.activities]
+        if previous is not None:
+            logger.info("Switching to server '%s' (activities=%s)", current.name, activities)
+            await self._handle_disconnect()
+        else:
+            logger.info("Admitted server '%s' (activities=%s)", current.name, activities)
 
-        # Lock ensures we wait for any in-progress handshake to complete
-        # before disconnecting the previous server
-        async with self._connection_lock:
-            old_client = self._client
-
-            # Decide which server to keep.
-            if old_client is not None:
-                if self._should_switch_to_new_server(old_client, client):
-                    assert client.server_info is not None
-                    logger.info(
-                        "Switching to server '%s' (activities=%s)",
-                        client.server_info.name,
-                        [a.value for a in client.activities],
-                    )
-                    self._detach_client()
-                    await self._handle_disconnect()
-                    await old_client.disconnect(GoodbyeReason.ANOTHER_SERVER)
-                else:
-                    assert old_client.server_info is not None
-                    assert client.server_info is not None
-                    logger.info(
-                        "Keeping server '%s', rejecting '%s' (activities=%s)",
-                        old_client.server_info.name,
-                        client.server_info.name,
-                        [a.value for a in client.activities],
-                    )
-                    await client.disconnect(GoodbyeReason.ANOTHER_SERVER)
-                    with contextlib.suppress(Exception):
-                        await attach_task
-                    return
-
-            self._attach_client(client)
-
-        # Handshake complete, release lock so new connections can proceed.
-        # attach_task only resolves once the connection actually closes.
         try:
             await attach_task
-            logger.info("Server disconnected")
+            logger.info("Server '%s' disconnected", current.name)
         except Exception:
             logger.exception("Error while connection was active")
-        finally:
-            # Only cleanup if we're still the active client (not replaced by new connection)
-            if self._client is client:
-                self._detach_client()
-                await self._handle_disconnect()
+
+    def _log_unadmitted_connection(self, attach_task: asyncio.Task[None]) -> None:
+        """Report an incoming connection that was rejected or never completed admission."""
+        exc = attach_task.exception()
+        if exc is not None:
+            logger.warning("Handshake with server failed: %s", exc)
+            return
+        # Rejections and admission timeouts recur on every reconnect while a server
+        # keeps redialing, so log the first at info (an unadmitted connection would
+        # otherwise be fully silent) and repeats at debug. The flag resets once a
+        # connection is admitted.
+        log = logger.debug if self._admission_timeout_logged else logger.info
+        log(
+            "Incoming connection was not admitted (rejected for another server, "
+            "handshake timed out or was aborted); waiting for a retry."
+        )
+        self._admission_timeout_logged = True
 
     async def _connection_loop(self, url: str) -> None:
         """Run the connection loop with automatic reconnection (client-initiated mode)."""
@@ -433,7 +352,21 @@ class SendspinDaemon:
 
                 logger.info("Reconnecting to %s", url)
 
-            except (TimeoutError, OSError, ClientError) as e:
+            except (
+                TimeoutError,
+                OSError,
+                ClientError,
+                RuntimeError,
+                HandshakeAbortedError,
+            ) as e:
+                # Retry only the connection-failure set aiosendspin's own
+                # client uses (HandshakeAbortedError, OSError, RuntimeError,
+                # TimeoutError). RuntimeError covers "server activation
+                # rejected" / "connection closed before admission". Anything
+                # outside this set is a genuine bug and is left to propagate,
+                # so the daemon exits non-zero and the shipped systemd unit
+                # (Restart=on-failure) restarts it instead of the process
+                # dying silently with exit code 0.
                 logger.warning(
                     "Connection error (%s), retrying in %.0fs",
                     type(e).__name__,
@@ -442,10 +375,6 @@ class SendspinDaemon:
 
                 await asyncio.sleep(error_backoff)
                 error_backoff = min(error_backoff * 2, max_backoff)
-
-            except Exception:
-                logger.exception("Unexpected error during connection")
-                break
 
     def _handle_server_command(self, payload: ServerCommandPayload) -> None:
         """Handle server commands for player volume/mute control."""
@@ -462,19 +391,19 @@ class SendspinDaemon:
             self._audio_handler.set_volume(self._audio_handler.volume, muted=player_cmd.mute)
             logger.info("Server %s player", "muted" if player_cmd.mute else "unmuted")
         elif (
-            player_cmd.command == PlayerCommand.SET_STATIC_DELAY
-            and player_cmd.static_delay_ms is not None
+            player_cmd.command == PlayerCommand.SET_OUTPUT_DELAY
+            and player_cmd.output_delay_ms is not None
         ):
             # Live client clock conversions already apply the delay change.
             # Retain the existing audio-worker notification interface.
             assert self._client is not None
-            new_delay_ms = self._client.static_delay_ms
-            delta_us = int((new_delay_ms - self._static_delay_ms) * 1000)
+            new_delay_ms = self._client.output_delay_ms
+            delta_us = int((new_delay_ms - self._output_delay_ms) * 1000)
             if delta_us != 0:
                 self._audio_handler.notify_delay_change(delta_us)
-            self._static_delay_ms = new_delay_ms
-            self._settings.update(static_delay_ms=new_delay_ms)
-            logger.info("Server set delay: %dms", player_cmd.static_delay_ms)
+            self._output_delay_ms = new_delay_ms
+            self._settings.update(output_delay_ms=new_delay_ms)
+            logger.info("Server set delay: %dms", player_cmd.output_delay_ms)
 
     def _handle_format_change(
         self, codec: str | None, sample_rate: int, bit_depth: int, channels: int
