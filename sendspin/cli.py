@@ -49,6 +49,12 @@ Please install PortAudio for your system:
   • macOS: brew install portaudio
   • Other systems: https://www.portaudio.com/"""
 
+PULSEAUDIO_UNREACHABLE_ERROR = "PulseAudio_Initialize: Can't connect to server"
+PULSEAUDIO_UNREACHABLE_MESSAGE = (
+    "PortAudio can't connect to a PulseAudio server, which some builds need even for ALSA.\n"
+    "Install pipewire-pulse and run Sendspin as the user whose session runs it."
+)
+
 PLAYER_APP_SENTINEL = "player"
 EXPLICIT_APPS = frozenset(
     {PLAYER_APP_SENTINEL, "daemon", "serve", "audio-devices", "servers", "clients"}
@@ -98,6 +104,11 @@ def list_audio_devices() -> None:
     except OSError as e:
         if "PortAudio library not found" in str(e):
             print(PORTAUDIO_NOT_FOUND_MESSAGE)
+            sys.exit(1)
+        raise
+    except Exception as e:
+        if PULSEAUDIO_UNREACHABLE_ERROR in str(e):
+            print(f"Error: {PULSEAUDIO_UNREACHABLE_MESSAGE}")
             sys.exit(1)
         raise
 
@@ -840,7 +851,12 @@ def main() -> int:
 
 async def _run_client_mode(args: argparse.Namespace) -> int:
     """Run the client in TUI or daemon mode."""
-    from sendspin.audio_devices import resolve_audio_device
+    try:
+        from sendspin.audio_devices import resolve_audio_device
+    except Exception as e:
+        if PULSEAUDIO_UNREACHABLE_ERROR not in str(e):
+            raise
+        raise CLIError(PULSEAUDIO_UNREACHABLE_MESSAGE) from e
 
     # Handle deprecated --headless flag early so all downstream logic
     # can simply check args.command == "daemon".

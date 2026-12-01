@@ -397,6 +397,16 @@ sendspin --log-level DEBUG
 
 This provides detailed information about time synchronization. The output can be helpful when reporting issues.
 
+**"PortAudio can't connect to a PulseAudio server"**
+
+Some PortAudio builds, like `libportaudio2` on Ubuntu 26.04 and 26.10, fail to start without a PulseAudio server such as `pipewire-pulse`, even when Sendspin plays through ALSA. Ubuntu 27.04 ships a fixed package. Until then, install one and run Sendspin as the user whose session runs it, not with `sudo`:
+
+```bash
+sudo apt-get install pipewire-pulse
+```
+
+The [systemd installer](#install-as-daemon-systemd-linux) enables lingering for the daemon user, so the sound server starts at boot without a login.
+
 ### Network Interface Binding
 
 On machines with multiple network interfaces (e.g., a home server with both a LAN and a WAN/internet interface), you can restrict Sendspin to a specific interface using `--interface`:
