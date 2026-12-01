@@ -1069,7 +1069,7 @@ class SendspinUI:
             selector = self._cached_panel(
                 "server_selector",
                 (
-                    tuple(s.url for s in self._state.available_servers),
+                    tuple((s.name, s.url) for s in self._state.available_servers),
                     self._state.selected_server_index,
                     self._state.server_url,
                     self._is_highlighted("selector-up"),
