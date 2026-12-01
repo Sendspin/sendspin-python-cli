@@ -96,6 +96,12 @@ Your client name, audio device selection, and other settings in `~/.config/sends
 
 > **Note:** You do **not** need to uninstall and reinstall when updating. Your configuration (client name, audio device, delay settings) is stored separately and will be preserved.
 
+**Service installed before 2026-01-20:** these units mark the home folder read-only (`ProtectHome=read-only`), so newer versions can't save their client identity and exit with a "read-only" error. Rerun the [install script](#install-as-daemon-systemd-linux) to update the unit, or remove the `ProtectHome=read-only` line from `/etc/systemd/system/sendspin.service` and run:
+
+```bash
+sudo systemctl daemon-reload && sudo systemctl restart sendspin
+```
+
 ## Configuration Options
 
 Sendspin stores settings in JSON configuration files that persist between sessions. All command-line arguments can also be set in the config file, with CLI arguments taking precedence over stored settings.
