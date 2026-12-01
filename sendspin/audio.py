@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import collections
 import concurrent.futures
+import ctypes
 import logging
 import queue
+import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -36,6 +38,12 @@ if TYPE_CHECKING:
     from aiosendspin.client import AudioFormat, PCMFormat
 
 logger = logging.getLogger(__name__)
+
+
+def _init_com() -> None:
+    # PortAudio's WASAPI backend needs COM on the thread that starts the stream.
+    if sys.platform == "win32":
+        ctypes.windll.ole32.CoInitializeEx(None, 0)  # COINIT_MULTITHREADED
 
 
 class AudioTimeInfo(Protocol):
@@ -173,7 +181,7 @@ class AudioPlayer:
         self._closed = False
         self._stream_started = False
         self._stream_executor = concurrent.futures.ThreadPoolExecutor(
-            max_workers=1, thread_name_prefix="sendspin-audio"
+            max_workers=1, thread_name_prefix="sendspin-audio", initializer=_init_com
         )
         self._first_real_chunk = True  # Flag to initialize timing from first chunk
 
