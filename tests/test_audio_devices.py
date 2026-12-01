@@ -168,9 +168,7 @@ def test_detect_supported_audio_formats_checks_complete_combinations():
         if (samplerate, channels, dtype) != (96000, 2, "int24"):
             raise ValueError("unsupported format")
 
-    with patch.object(
-        sounddevice, "check_output_settings", side_effect=check_output_settings
-    ):
+    with patch.object(sounddevice, "check_output_settings", side_effect=check_output_settings):
         formats = detect_supported_audio_formats(_alsa_only_device())
 
     assert [(fmt.codec, fmt.sample_rate, fmt.bit_depth, fmt.channels) for fmt in formats] == [
