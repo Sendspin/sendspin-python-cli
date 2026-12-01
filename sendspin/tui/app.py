@@ -923,14 +923,8 @@ class SendspinApp:
             player_cmd.command == PlayerCommand.SET_OUTPUT_DELAY
             and player_cmd.output_delay_ms is not None
         ):
-            # Live client clock conversions already apply the delay change.
-            # Retain the existing audio-worker notification interface.
             assert self._client is not None
-            assert self._audio_handler is not None
             new_delay_ms = self._client.output_delay_ms
-            delta_us = int((new_delay_ms - self._applied_delay_ms) * 1000)
-            if delta_us != 0:
-                self._audio_handler.notify_delay_change(delta_us)
             self._applied_delay_ms = new_delay_ms
             self._ui.set_delay(new_delay_ms)
             self._settings.update(output_delay_ms=new_delay_ms)
@@ -944,7 +938,7 @@ class SendspinApp:
         self._ui.set_audio_format(codec, sample_rate, bit_depth, channels)
 
     def _set_applied_delay(self, delay_ms: float) -> None:
-        """Mirror the locally-applied output delay so SET_OUTPUT_DELAY deltas stay correct."""
+        """Mirror the locally-applied output delay so a rebuilt client keeps it."""
         self._applied_delay_ms = delay_ms
 
     async def _toggle_visualizer(self) -> None:

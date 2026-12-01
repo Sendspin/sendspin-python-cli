@@ -394,13 +394,8 @@ class SendspinDaemon:
             player_cmd.command == PlayerCommand.SET_OUTPUT_DELAY
             and player_cmd.output_delay_ms is not None
         ):
-            # Live client clock conversions already apply the delay change.
-            # Retain the existing audio-worker notification interface.
             assert self._client is not None
             new_delay_ms = self._client.output_delay_ms
-            delta_us = int((new_delay_ms - self._output_delay_ms) * 1000)
-            if delta_us != 0:
-                self._audio_handler.notify_delay_change(delta_us)
             self._output_delay_ms = new_delay_ms
             self._settings.update(output_delay_ms=new_delay_ms)
             logger.info("Server set delay: %dms", player_cmd.output_delay_ms)
