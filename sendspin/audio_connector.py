@@ -577,6 +577,9 @@ class AudioStreamHandler:
 
     async def shutdown(self) -> None:
         """Stop audio worker, external volume monitoring, and clear resources."""
+        if self._external_volume_task is not None:
+            # Let a queued volume reach the controller, bounded for a stuck backend.
+            await asyncio.wait({self._external_volume_task}, timeout=10)
         self.detach_client()
         await self.handle_disconnect()
 

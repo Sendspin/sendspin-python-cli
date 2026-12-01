@@ -352,3 +352,32 @@ def test_failed_external_volume_change_still_applies_newer_value(tmp_path) -> No
         assert handler.volume == 40
 
     asyncio.run(exercise())
+
+
+def test_shutdown_applies_queued_external_volume(tmp_path) -> None:
+    class _SlowFirstController(_FakeHookController):
+        def __init__(self, settings: ClientSettings) -> None:
+            super().__init__(settings)
+            self.release_first = asyncio.Event()
+
+        async def set_state(self, volume: int, *, muted: bool) -> None:
+            self.calls.append((volume, muted))
+            if len(self.calls) == 1:
+                await self.release_first.wait()
+
+    async def exercise() -> None:
+        settings = ClientSettings(_settings_file=tmp_path / "settings.json")
+        controller = _SlowFirstController(settings)
+        handler = AudioStreamHandler(
+            audio_device=SimpleNamespace(index=0, name="Fake Device"),
+            volume_controller=controller,
+        )
+
+        handler.set_volume(30, muted=False)
+        handler.set_volume(40, muted=False)
+        asyncio.get_running_loop().call_later(0.05, controller.release_first.set)
+        await handler.shutdown()
+
+        assert controller.calls == [(30, False), (40, False)]
+
+    asyncio.run(exercise())
