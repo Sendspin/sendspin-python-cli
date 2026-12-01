@@ -93,6 +93,7 @@ class AppState:
     album: str | None = None
     track_progress: int | None = None
     track_duration: int | None = None
+    playback_speed: int | None = None
     player_volume: int = 100
     player_muted: bool = False
     group_id: str | None = None
@@ -111,6 +112,7 @@ class AppState:
             "album": metadata.album,
             "track_progress": progress.track_progress if progress is not None else None,
             "track_duration": progress.track_duration if progress is not None else None,
+            "playback_speed": progress.playback_speed if progress is not None else None,
         }
         changed = False
         for attr, value in new_values.items():
@@ -122,7 +124,14 @@ class AppState:
     def clear_metadata(self) -> bool:
         """Clear all now-playing metadata and report whether anything changed."""
         changed = False
-        for attr in ("title", "artist", "album", "track_progress", "track_duration"):
+        for attr in (
+            "title",
+            "artist",
+            "album",
+            "track_progress",
+            "track_duration",
+            "playback_speed",
+        ):
             if getattr(self, attr) is not None:
                 setattr(self, attr, None)
                 changed = True
@@ -402,6 +411,7 @@ class SendspinApp:
         )
         if self._ui is not None:
             self._ui.set_server_clock(self._server_now_us)
+            self._ui.set_track_position_source(self._client.current_track_position)
 
         if self._supports_artwork:
             self._artwork_handler = ArtworkHandler(
@@ -436,6 +446,7 @@ class SendspinApp:
             self._peak_handler = None
         if self._ui is not None:
             self._ui.set_server_clock(None)
+            self._ui.set_track_position_source(None)
             self._ui.set_visualizer_types(frozenset())
 
         if self._artwork_handler is not None:
