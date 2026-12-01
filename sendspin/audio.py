@@ -97,9 +97,10 @@ class AudioPlayer:
     Attributes:
         _compute_client_time: Function that converts server timestamps to client
             timestamps (monotonic time), accounting for clock drift, offset,
-            and static delay.
+            and output delay.
         _compute_server_time: Function that converts client timestamps (monotonic
-            loop time) to server timestamps (inverse of _compute_client_time).
+            loop time) to server timestamps, accounting for clock drift, offset,
+            and output delay (inverse of _compute_client_time).
     """
 
     _compute_client_time: Callable[[int], int]
@@ -159,10 +160,10 @@ class AudioPlayer:
         Args:
             compute_client_time: Function that converts server timestamps to client
                 timestamps (monotonic clock time), accounting for clock drift, offset,
-                and static delay.
+                and output delay.
             compute_server_time: Function that converts client timestamps (monotonic
-                clock time) to server timestamps. Pure clock-domain conversion
-                without static delay adjustment.
+                clock time) to server timestamps, accounting for clock drift,
+                offset, and output delay as the inverse of compute_client_time.
             now_us: Function returning current monotonic time in microseconds.
                 Must be in the same clock domain as compute_client_time.
                 Defaults to time.monotonic().
@@ -310,20 +311,6 @@ class AudioPlayer:
         """
         self._volume = max(0, min(100, volume))
         self._muted = muted
-
-    def apply_delay_change(self, delta_us: int) -> None:
-        """Adjust playback timing after a static delay change.
-
-        Offsets the server timestamp cursor so the sync correction mechanism
-        gradually speeds up or slows down playback to match the new delay.
-        This avoids clearing the audio buffer (which the server won't resend).
-
-        Args:
-            delta_us: Delay change in microseconds (positive = delay increased,
-                audio should play earlier, cursor shifts back).
-        """
-        if self._server_ts_cursor_us > 0:
-            self._server_ts_cursor_us -= delta_us
 
     def is_drained(self) -> bool:
         """Return True when the internal audio queue is empty.

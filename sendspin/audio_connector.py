@@ -50,13 +50,6 @@ class _SetVolumeWorkItem:
 
 
 @dataclass(slots=True)
-class _DelayChangeWorkItem:
-    """Delay change notification for the synchronous audio worker."""
-
-    delta_us: int
-
-
-@dataclass(slots=True)
 class _StopWorkItem:
     """Stop signal for the synchronous audio worker."""
 
@@ -67,12 +60,7 @@ class _CloseStreamWorkItem:
 
 
 type _AudioWorkItem = (
-    _ChunkWorkItem
-    | _ClearWorkItem
-    | _SetVolumeWorkItem
-    | _DelayChangeWorkItem
-    | _StopWorkItem
-    | _CloseStreamWorkItem
+    _ChunkWorkItem | _ClearWorkItem | _SetVolumeWorkItem | _StopWorkItem | _CloseStreamWorkItem
 )
 
 
@@ -134,10 +122,6 @@ class _AudioSyncWorker:
     def close_stream(self) -> None:
         """Clear queued audio and close the stream to release the audio device."""
         self._enqueue(_CloseStreamWorkItem())
-
-    def notify_delay_change(self, delta_us: int) -> None:
-        """Notify the worker that static delay changed."""
-        self._enqueue(_DelayChangeWorkItem(delta_us=delta_us))
 
     def set_volume(self, volume: int, *, muted: bool) -> None:
         """Update software volume and forward to worker if enabled."""
@@ -224,10 +208,6 @@ class _AudioSyncWorker:
                 current_format = None  # force set_format() when next track begins
                 continue
 
-            if item_type is _DelayChangeWorkItem:
-                player.apply_delay_change(cast(_DelayChangeWorkItem, item).delta_us)
-                continue
-
             if item_type is _SetVolumeWorkItem:
                 if self._use_software_volume:
                     volume_item = cast(_SetVolumeWorkItem, item)
@@ -271,9 +251,6 @@ class _AudioSyncWorker:
                         software_volume = vol.volume
                         software_muted = vol.muted
                         player.set_volume(software_volume, muted=software_muted)
-                        continue
-                    if drain_type is _DelayChangeWorkItem:
-                        player.apply_delay_change(cast(_DelayChangeWorkItem, drain_item).delta_us)
                         continue
                     # Buffer incoming new-format chunks during drain
                     buffered_chunks.append(cast(_ChunkWorkItem, drain_item))
@@ -498,12 +475,6 @@ class AudioStreamHandler:
         )
         if not self._audio_worker.is_running():
             raise RuntimeError("Audio worker failed to start")
-
-    def notify_delay_change(self, delta_us: int) -> None:
-        """Notify the audio worker that static delay changed."""
-        worker = self._audio_worker
-        if worker is not None and worker.is_running():
-            worker.notify_delay_change(delta_us)
 
     def _clear_audio_worker(self) -> None:
         """Clear worker queue when worker is available."""
