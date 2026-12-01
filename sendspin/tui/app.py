@@ -622,6 +622,7 @@ class SendspinApp:
         if self._visualizer_handler:
             self._visualizer_handler.reset()
         self._clear_visualizer_timelines()
+        self._ui.set_visualizer_types(frozenset())
         await self._audio_handler.handle_disconnect()
 
     async def _connect_cancellable(self, url: str) -> None:
@@ -979,9 +980,9 @@ class SendspinApp:
 
     def _handle_stream_start(self, message: StreamStartMessage) -> None:
         """Record which visualizer types the server negotiated for this stream."""
-        if self._ui is None:
-            return
         config = message.payload.visualizer
+        if self._ui is None or config is None:
+            return
         types = (
             frozenset(config.types) if isinstance(config, StreamStartVisualizer) else frozenset()
         )
