@@ -978,11 +978,12 @@ class SendspinApp:
         """Current time in the server clock the beat and peak strips are drawn against.
 
         Strip events carry server-clock timestamps, so the strip's "now" must be
-        in the same domain. This is the inverse of ``compute_play_time``, so an
-        event lands on the playhead cell exactly when it becomes audible.
+        in the same domain. It cancels the output delay ``compute_server_time`` adds,
+        so an event lands on the playhead cell exactly when it becomes audible.
         """
         assert self._client is not None
-        return self._client.compute_server_time(self._client.now_us())
+        delay_us = round(self._client.output_delay_ms * 1_000)
+        return self._client.compute_server_time(self._client.now_us() - delay_us)
 
     def _handle_pairing_abort(self, reason: PairAbortReason) -> None:
         """Surface a non-closing pairing abort (e.g. a mismatched code) to the user."""
