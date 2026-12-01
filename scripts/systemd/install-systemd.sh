@@ -216,6 +216,18 @@ CONFIG_FILE="$CONFIG_DIR/settings-daemon.json"
 DAEMON_USER_UID=$(id -u "$DAEMON_USER")
 DAEMON_RUNTIME_DIR="/run/user/$DAEMON_USER_UID"
 
+# Some PortAudio builds can't start without a PulseAudio server, even for ALSA output
+if sudo -u "$DAEMON_USER" env XDG_RUNTIME_DIR="$DAEMON_RUNTIME_DIR" "$SENDSPIN_BIN" audio-devices list 2>&1 | grep -q -e "can't connect to a PulseAudio server" -e "PulseAudio_Initialize: Can't connect to server"; then
+    if [ "$PKG_MGR" != "apt-get" ]; then
+        echo -e "${R}Error:${N} PortAudio needs a PulseAudio server. Install pipewire-pulse for $DAEMON_USER and rerun the installer."
+        exit 1
+    fi
+    echo -e "${Y}Missing:${N} pipewire-pulse (this PortAudio build needs a PulseAudio server)"
+    install_package "pipewire-pulse" || exit 1
+    sudo -u "$DAEMON_USER" env XDG_RUNTIME_DIR="$DAEMON_RUNTIME_DIR" systemctl --user start pipewire-pulse.socket
+    echo -e "${G}✓${N} pipewire-pulse started for $DAEMON_USER"
+fi
+
 if [ -f "$CONFIG_FILE" ]; then
     echo -e "\n${G}✓${N} Existing config detected at ${B}$CONFIG_FILE${N} — keeping it as-is."
 else
