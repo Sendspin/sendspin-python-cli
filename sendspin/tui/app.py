@@ -12,16 +12,16 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from aiosendspin.models.metadata import SessionUpdateMetadata
+    from aiosendspin.models.metadata import MetadataStatePayload
     from aiosendspin.noise import ClientPairingStore, Identity
 
     from sendspin.volume_controller import VolumeController
 
 from aiohttp import ClientError
 from aiosendspin.client import PairingSupport, SendspinClient
-from aiosendspin.models.artwork import ArtworkChannel
+from aiosendspin.models.artwork import ArtworkChannel, ArtworkStatePayload
 from aiosendspin.models.core import (
-    GroupUpdateServerPayload,
+    GroupUpdatePayload,
     ServerCommandPayload,
     ServerStatePayload,
     StreamStartMessage,
@@ -44,10 +44,10 @@ from aiosendspin.models.types import (
 )
 from aiosendspin.models.visualizer import (
     BeatTiming,
-    ClientHelloVisualizerSpectrum,
     ClientHelloVisualizerSupport,
     StreamStartVisualizer,
     VisualizerFrame,
+    VisualizerSpectrum,
     VisualizerStatePayload,
 )
 from aiosendspin_mpris import MPRIS_AVAILABLE, SendspinMpris
@@ -100,7 +100,7 @@ class AppState:
     repeat_mode: RepeatMode | None = None
     shuffle: bool | None = None
 
-    def update_metadata(self, metadata: SessionUpdateMetadata) -> bool:
+    def update_metadata(self, metadata: MetadataStatePayload) -> bool:
         """Replace the metadata state and report if anything changed.
 
         The metadata object carries the full state, so an omitted field clears it.
@@ -289,16 +289,18 @@ class SendspinApp:
         self._listener_unsubscribes: list[Callable[[], None]] = []
 
     @staticmethod
-    def _build_artwork_channels() -> list[ArtworkChannel]:
+    def _build_artwork_state() -> ArtworkStatePayload:
         """Build the artwork channels requested via client/state (artwork@v1)."""
-        return [
-            ArtworkChannel(
-                source=ArtworkSource.ALBUM,
-                format=PictureFormat.PNG,
-                width=128,
-                height=128,
-            ),
-        ]
+        return ArtworkStatePayload(
+            channels=[
+                ArtworkChannel(
+                    source=ArtworkSource.ALBUM,
+                    format=PictureFormat.PNG,
+                    width=128,
+                    height=128,
+                ),
+            ]
+        )
 
     @staticmethod
     def _build_visualizer_support() -> ClientHelloVisualizerSupport:
@@ -315,7 +317,7 @@ class SendspinApp:
         return VisualizerStatePayload(
             types=["loudness", "spectrum", "beat", "peak", "f_peak"],
             rate_max=30,
-            spectrum=ClientHelloVisualizerSpectrum(
+            spectrum=VisualizerSpectrum(
                 n_disp_bins=SPECTRUM_N_BINS,
                 scale=SPECTRUM_SCALE,
                 f_min=SPECTRUM_F_MIN,
@@ -328,9 +330,9 @@ class SendspinApp:
         args = self._args
         roles = [Roles.CONTROLLER, Roles.PLAYER, Roles.METADATA, Roles.COLOR, Roles.VISUALIZER]
 
-        artwork_channels: list[ArtworkChannel] | None = None
+        artwork_state: ArtworkStatePayload | None = None
         if self._supports_artwork:
-            artwork_channels = self._build_artwork_channels()
+            artwork_state = self._build_artwork_state()
             roles.append(Roles.ARTWORK)
 
         assert self._audio_handler is not None
@@ -351,7 +353,7 @@ class SendspinApp:
             ),
             visualizer_support=self._build_visualizer_support(),
             visualizer_state=self._build_visualizer_state(),
-            artwork_channels=artwork_channels,
+            artwork_state=artwork_state,
             output_delay_ms=self._applied_delay_ms,
             state_supported_commands=[
                 PlayerCommand.VOLUME,
@@ -860,7 +862,7 @@ class SendspinApp:
         """Persist the user's color theme choice."""
         self._settings.update(color_mode=mode.value)
 
-    def _handle_group_update(self, payload: GroupUpdateServerPayload) -> None:
+    def _handle_group_update(self, payload: GroupUpdatePayload) -> None:
         """Handle group update messages."""
         assert self._ui is not None
         state = self._state

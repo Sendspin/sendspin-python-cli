@@ -20,7 +20,7 @@ async def test_allow_unencrypted_trusts_only_encrypted_clients() -> None:
     )
     clients = {
         client_id: MagicMock(
-            connection=MagicMock(is_encrypted=encrypted, refresh_trusted_unpaired=AsyncMock())
+            connection=MagicMock(is_encrypted=encrypted, refresh_unpaired_approval=AsyncMock())
         )
         for client_id, encrypted in (("encrypted", True), ("legacy", False))
     }
@@ -30,12 +30,12 @@ async def test_allow_unencrypted_trusts_only_encrypted_clients() -> None:
             server._signal_event(ClientConnectedEvent(client_id))
         await asyncio.sleep(0)
 
-    assert await server.pairing_store.trusted_unpaired("encrypted") is not None
-    assert await server.pairing_store.trusted_unpaired("legacy") is None
+    assert await server.pairing_store.unpaired_approval("encrypted") is not None
+    assert await server.pairing_store.unpaired_approval("legacy") is None
 
     with patch.object(server, "get_client", return_value=None):
         server._signal_event(ClientDisconnectedEvent("encrypted", None))
         await asyncio.sleep(0)
 
-    assert await server.pairing_store.trusted_unpaired("encrypted") is None
+    assert await server.pairing_store.unpaired_approval("encrypted") is None
     await server.close()

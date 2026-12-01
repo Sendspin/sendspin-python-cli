@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from aiohttp import web
-from aiosendspin.noise import InMemoryServerPairingStore, TrustedUnpairedClient
+from aiosendspin.noise import InMemoryServerPairingStore, UnpairedApproval
 from aiosendspin.server import (
     ClientConnectedEvent,
     ClientDisconnectedEvent,
@@ -25,9 +25,9 @@ class PartyPairingStore(InMemoryServerPairingStore):
     A party admits anyone who opens the page, so no operator approves clients.
     """
 
-    async def trusted_unpaired(self, client_id: str) -> TrustedUnpairedClient | None:
+    async def unpaired_approval(self, client_id: str) -> UnpairedApproval | None:
         """Return the stored approval, or a new approval for any other client."""
-        return await super().trusted_unpaired(client_id) or TrustedUnpairedClient(client_id)
+        return await super().unpaired_approval(client_id) or UnpairedApproval(client_id)
 
 
 class SendspinPlayerServer(SendspinServer):
@@ -52,14 +52,14 @@ class SendspinPlayerServer(SendspinServer):
     ) -> None:
         if isinstance(event, ClientDisconnectedEvent):
             # Forget disconnected clients so the store doesn't grow with every visitor.
-            create_task(self.untrust_unpaired(event.client_id))
+            create_task(self.revoke_unpaired(event.client_id))
             return
         if not isinstance(event, ClientConnectedEvent):
             return
         client = self.get_client(event.client_id)
         if client is not None and client.connection is not None and client.connection.is_encrypted:
-            # Not eager, so the trust refresh runs once the connection is bound to the client.
-            create_task(self.trust_unpaired(event.client_id), eager_start=False)
+            # Not eager, so the approval refresh runs once the connection is bound to the client.
+            create_task(self.approve_unpaired(event.client_id), eager_start=False)
 
     def _create_web_application(self) -> web.Application:
         """Create web app with embedded player and static file serving."""

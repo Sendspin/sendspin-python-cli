@@ -8,7 +8,7 @@ from typing import Any
 
 from aiosendspin.models.controller import ControllerStatePayload
 from aiosendspin.models.core import ServerStatePayload
-from aiosendspin.models.metadata import Progress, SessionUpdateMetadata
+from aiosendspin.models.metadata import MetadataStatePayload, Progress
 from aiosendspin.models.types import MediaCommand, RepeatMode
 
 from sendspin.tui.app import AppState, SendspinApp
@@ -68,19 +68,19 @@ def test_update_metadata_clears_omitted_fields() -> None:
         track_duration=5000,
     )
 
-    assert state.update_metadata(SessionUpdateMetadata(timestamp=0, title="New")) is True
+    assert state.update_metadata(MetadataStatePayload(timestamp=0, title="New")) is True
     assert state.title == "New"
     assert state.artist is None
     assert state.album is None
     assert state.track_progress is None
     assert state.track_duration is None
     # Re-applying the same state reports no change.
-    assert state.update_metadata(SessionUpdateMetadata(timestamp=1, title="New")) is False
+    assert state.update_metadata(MetadataStatePayload(timestamp=1, title="New")) is False
 
 
 def test_update_metadata_sets_progress() -> None:
     state = AppState()
-    metadata = SessionUpdateMetadata(
+    metadata = MetadataStatePayload(
         timestamp=0,
         title="Track",
         progress=Progress(track_progress=1000, track_duration=5000, playback_speed=1000),
@@ -96,10 +96,10 @@ def test_update_metadata_reports_speed_change() -> None:
     state = AppState()
     playing = Progress(track_progress=1000, track_duration=5000, playback_speed=1000)
     paused = Progress(track_progress=1000, track_duration=5000, playback_speed=0)
-    state.update_metadata(SessionUpdateMetadata(timestamp=0, title="Track", progress=playing))
+    state.update_metadata(MetadataStatePayload(timestamp=0, title="Track", progress=playing))
 
     assert (
-        state.update_metadata(SessionUpdateMetadata(timestamp=1, title="Track", progress=paused))
+        state.update_metadata(MetadataStatePayload(timestamp=1, title="Track", progress=paused))
         is True
     )
 
