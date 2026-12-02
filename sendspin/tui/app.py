@@ -55,7 +55,11 @@ from PIL.Image import Image as PILImage
 
 from sendspin.artwork_connector import ArtworkHandler
 from sendspin.audio_connector import AudioStreamHandler
-from sendspin.audio_devices import AudioDevice, detect_supported_audio_formats
+from sendspin.audio_devices import (
+    AudioDevice,
+    detect_supported_audio_formats,
+    warn_if_no_required_format,
+)
 from sendspin.discovery import DiscoveredServer, ServiceDiscovery
 from sendspin.hooks import run_hook
 from sendspin.settings import ClientSettings
@@ -510,6 +514,7 @@ class SendspinApp:
             elif args.preferred_format is not None:
                 supported_formats = [f for f in supported_formats if f != args.preferred_format]
                 supported_formats.insert(0, args.preferred_format)
+            warn_if_no_required_format(supported_formats)
             self._supported_formats = supported_formats
 
             self._client = self._create_client()

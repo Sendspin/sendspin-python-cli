@@ -301,6 +301,8 @@ The specified format is validated against the audio device on startup. If the de
 
 `--force-audio-format` advertises only the format from `--audio-format` (or the saved `audio_format` setting) instead of just preferring it, so the server cannot pick anything else. It requires an audio format from the CLI or settings. It can also be saved as `"force_audio_format": true`.
 
+When no advertised format is one every Sendspin server must support (`flac` at 16 or 24 bit or `pcm` at 16 bit, at 44100 or 48000 Hz with 1 or 2 channels), Sendspin logs a warning at startup, since some servers may then send no audio.
+
 ```bash
 # TUI
 sendspin --audio-format flac:48000:24:2 --force-audio-format

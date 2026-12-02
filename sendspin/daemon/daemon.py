@@ -17,7 +17,11 @@ from aiosendspin.noise.driver import HandshakeAbortedError
 from aiosendspin_mpris import MPRIS_AVAILABLE, SendspinMpris
 from aiosendspin.models.types import PairAbortReason, PlayerCommand, Roles
 
-from sendspin.audio_devices import AudioDevice, detect_supported_audio_formats
+from sendspin.audio_devices import (
+    AudioDevice,
+    detect_supported_audio_formats,
+    warn_if_no_required_format,
+)
 from sendspin.audio_connector import AudioStreamHandler
 from sendspin.hooks import run_hook
 from sendspin.settings import ClientSettings
@@ -91,6 +95,7 @@ class SendspinDaemon:
         elif self._args.preferred_format is not None:
             supported_formats = [f for f in supported_formats if f != self._args.preferred_format]
             supported_formats.insert(0, self._args.preferred_format)
+        warn_if_no_required_format(supported_formats)
 
         return SendspinClient(
             identity=self._args.identity,
