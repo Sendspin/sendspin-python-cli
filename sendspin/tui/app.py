@@ -93,6 +93,7 @@ class AppState:
     album: str | None = None
     track_progress: int | None = None
     track_duration: int | None = None
+    playback_speed: int | None = None
     player_volume: int = 100
     player_muted: bool = False
     group_id: str | None = None
@@ -111,6 +112,7 @@ class AppState:
             "album": metadata.album,
             "track_progress": progress.track_progress if progress is not None else None,
             "track_duration": progress.track_duration if progress is not None else None,
+            "playback_speed": progress.playback_speed if progress is not None else None,
         }
         changed = False
         for attr, value in new_values.items():
@@ -122,7 +124,14 @@ class AppState:
     def clear_metadata(self) -> bool:
         """Clear all now-playing metadata and report whether anything changed."""
         changed = False
-        for attr in ("title", "artist", "album", "track_progress", "track_duration"):
+        for attr in (
+            "title",
+            "artist",
+            "album",
+            "track_progress",
+            "track_duration",
+            "playback_speed",
+        ):
             if getattr(self, attr) is not None:
                 setattr(self, attr, None)
                 changed = True
@@ -403,6 +412,7 @@ class SendspinApp:
         )
         if self._ui is not None:
             self._ui.set_server_clock(self._server_now_us)
+            self._ui.set_track_position_source(self._client.current_track_position)
 
         if self._supports_artwork:
             self._artwork_handler = ArtworkHandler(
@@ -437,6 +447,7 @@ class SendspinApp:
             self._peak_handler = None
         if self._ui is not None:
             self._ui.set_server_clock(None)
+            self._ui.set_track_position_source(None)
             self._ui.set_visualizer_types(frozenset())
 
         if self._artwork_handler is not None:
@@ -625,6 +636,7 @@ class SendspinApp:
         if self._visualizer_handler:
             self._visualizer_handler.reset()
         self._clear_visualizer_timelines()
+        self._ui.set_visualizer_types(frozenset())
         await self._audio_handler.handle_disconnect()
 
     async def _connect_cancellable(self, url: str) -> None:
@@ -926,14 +938,8 @@ class SendspinApp:
             player_cmd.command == PlayerCommand.SET_OUTPUT_DELAY
             and player_cmd.output_delay_ms is not None
         ):
-            # Client library already applied the delay change;
-            # notify audio worker so sync correction adjusts timing gradually
             assert self._client is not None
-            assert self._audio_handler is not None
             new_delay_ms = self._client.output_delay_ms
-            delta_us = int((new_delay_ms - self._applied_delay_ms) * 1000)
-            if delta_us != 0:
-                self._audio_handler.notify_delay_change(delta_us)
             self._applied_delay_ms = new_delay_ms
             self._ui.set_delay(new_delay_ms)
             self._settings.update(output_delay_ms=new_delay_ms)
@@ -947,7 +953,7 @@ class SendspinApp:
         self._ui.set_audio_format(codec, sample_rate, bit_depth, channels)
 
     def _set_applied_delay(self, delay_ms: float) -> None:
-        """Mirror the locally-applied output delay so SET_OUTPUT_DELAY deltas stay correct."""
+        """Mirror the locally-applied output delay so a rebuilt client keeps it."""
         self._applied_delay_ms = delay_ms
 
     async def _toggle_visualizer(self) -> None:
@@ -969,11 +975,12 @@ class SendspinApp:
         """Current time in the server clock the beat and peak strips are drawn against.
 
         Strip events carry server-clock timestamps, so the strip's "now" must be
-        in the same domain. This is the inverse of ``compute_play_time``, so an
-        event lands on the playhead cell exactly when it becomes audible.
+        in the same domain. It cancels the output delay ``compute_server_time`` adds,
+        so an event lands on the playhead cell exactly when it becomes audible.
         """
         assert self._client is not None
-        return self._client.compute_server_time(self._client.now_us())
+        delay_us = round(self._client.output_delay_ms * 1_000)
+        return self._client.compute_server_time(self._client.now_us() - delay_us)
 
     def _handle_pairing_abort(self, reason: PairAbortReason) -> None:
         """Surface a non-closing pairing abort (e.g. a mismatched code) to the user."""
@@ -982,9 +989,9 @@ class SendspinApp:
 
     def _handle_stream_start(self, message: StreamStartMessage) -> None:
         """Record which visualizer types the server negotiated for this stream."""
-        if self._ui is None:
-            return
         config = message.payload.visualizer
+        if self._ui is None or config is None:
+            return
         types = (
             frozenset(config.types) if isinstance(config, StreamStartVisualizer) else frozenset()
         )

@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import collections
 import concurrent.futures
+import ctypes
 import logging
 import queue
+import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -36,6 +38,12 @@ if TYPE_CHECKING:
     from aiosendspin.client import AudioFormat, PCMFormat
 
 logger = logging.getLogger(__name__)
+
+
+def _init_com() -> None:
+    # PortAudio's WASAPI backend needs COM on the thread that starts the stream.
+    if sys.platform == "win32":
+        ctypes.windll.ole32.CoInitializeEx(None, 0)  # COINIT_MULTITHREADED
 
 
 class AudioTimeInfo(Protocol):
@@ -89,9 +97,10 @@ class AudioPlayer:
     Attributes:
         _compute_client_time: Function that converts server timestamps to client
             timestamps (monotonic time), accounting for clock drift, offset,
-            and static delay.
+            and output delay.
         _compute_server_time: Function that converts client timestamps (monotonic
-            loop time) to server timestamps (inverse of _compute_client_time).
+            loop time) to server timestamps, accounting for clock drift, offset,
+            and output delay (inverse of _compute_client_time).
     """
 
     _compute_client_time: Callable[[int], int]
@@ -151,10 +160,10 @@ class AudioPlayer:
         Args:
             compute_client_time: Function that converts server timestamps to client
                 timestamps (monotonic clock time), accounting for clock drift, offset,
-                and static delay.
+                and output delay.
             compute_server_time: Function that converts client timestamps (monotonic
-                clock time) to server timestamps. Pure clock-domain conversion
-                without static delay adjustment.
+                clock time) to server timestamps, accounting for clock drift,
+                offset, and output delay as the inverse of compute_client_time.
             now_us: Function returning current monotonic time in microseconds.
                 Must be in the same clock domain as compute_client_time.
                 Defaults to time.monotonic().
@@ -173,7 +182,7 @@ class AudioPlayer:
         self._closed = False
         self._stream_started = False
         self._stream_executor = concurrent.futures.ThreadPoolExecutor(
-            max_workers=1, thread_name_prefix="sendspin-audio"
+            max_workers=1, thread_name_prefix="sendspin-audio", initializer=_init_com
         )
         self._first_real_chunk = True  # Flag to initialize timing from first chunk
 
@@ -302,20 +311,6 @@ class AudioPlayer:
         """
         self._volume = max(0, min(100, volume))
         self._muted = muted
-
-    def apply_delay_change(self, delta_us: int) -> None:
-        """Adjust playback timing after a static delay change.
-
-        Offsets the server timestamp cursor so the sync correction mechanism
-        gradually speeds up or slows down playback to match the new delay.
-        This avoids clearing the audio buffer (which the server won't resend).
-
-        Args:
-            delta_us: Delay change in microseconds (positive = delay increased,
-                audio should play earlier, cursor shifts back).
-        """
-        if self._server_ts_cursor_us > 0:
-            self._server_ts_cursor_us -= delta_us
 
     def is_drained(self) -> bool:
         """Return True when the internal audio queue is empty.

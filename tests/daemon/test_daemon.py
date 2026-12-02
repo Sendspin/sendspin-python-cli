@@ -18,16 +18,12 @@ class _FakeAudioHandler:
         self.volume = volume
         self.muted = muted
         self.calls: list[tuple[int, bool]] = []
-        self.delay_changes: list[int] = []
         self.disconnects = 0
 
     def set_volume(self, volume: int, *, muted: bool) -> None:
         self.calls.append((volume, muted))
         self.volume = volume
         self.muted = muted
-
-    def notify_delay_change(self, delta_us: int) -> None:
-        self.delay_changes.append(delta_us)
 
     async def handle_disconnect(self) -> None:
         self.disconnects += 1
@@ -76,13 +72,7 @@ def test_mute_command_uses_audio_handler_volume_state_for_external_volume(tmp_pa
     assert daemon._audio_handler.calls == [(53, True)]
 
 
-def test_set_output_delay_uses_applied_tracker_for_delta(tmp_path: Path) -> None:
-    """Sync delta is computed from `_output_delay_ms`, not stale settings.
-
-    Reproduces the CLI-override case: settings stays at 0 while the client was
-    initialized to 500 from `--output-delay-ms`. A server-initiated delay change
-    to 200 must produce delta = -300ms (200 - 500), not -200ms (200 - 0).
-    """
+def test_set_output_delay_updates_applied_tracker(tmp_path: Path) -> None:
     daemon = _make_daemon(tmp_path, settings_volume=25, settings_muted=False)
     daemon._audio_handler = _FakeAudioHandler(volume=25, muted=False)
     daemon._output_delay_ms = 500.0
@@ -105,7 +95,6 @@ def test_set_output_delay_uses_applied_tracker_for_delta(tmp_path: Path) -> None
 
     asyncio.run(run())
 
-    assert daemon._audio_handler.delay_changes == [-300_000]
     assert daemon._output_delay_ms == 200.0
     assert daemon._settings.output_delay_ms == 200.0
 

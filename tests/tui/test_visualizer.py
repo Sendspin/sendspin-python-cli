@@ -1,10 +1,14 @@
 """Tests for the TUI visualizer rendering."""
 
+import io
 import time
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from aiosendspin.models.visualizer import BeatTiming
+from rich.console import Console
 
+from sendspin.tui.app import SendspinApp
 from sendspin.tui.ui import SendspinUI
 from sendspin.tui.visualizer import (
     SPECTRUM_F_MAX,
@@ -533,3 +537,30 @@ def test_visualizer_state_settles_to_idle_after_frame() -> None:
 
     assert state.is_active is False
     assert state.get_spectrum() == [1.0, 1.0]
+
+
+def test_visualizer_fills_terminal_after_title_wraps() -> None:
+    ui = SendspinUI(0.0, visualizer_enabled=True)
+    ui._console = Console(file=io.StringIO(), width=100, height=40)
+    ui._update_console_size()
+
+    def frame_height() -> int:
+        return "".join(seg.text for seg in ui._console.render(ui._build_layout())).count("\n")
+
+    ui.set_metadata("Song", "Artist", "Album")
+    assert frame_height() == 40
+    ui.set_metadata(
+        "A track title long enough to wrap onto a second line in this panel", "Artist", "Album"
+    )
+    assert frame_height() == 40
+
+
+def test_strip_clock_is_the_server_time_being_heard() -> None:
+    """With an output delay, the strip's "now" is the audio heard now, not the audio leaving the port."""
+    client = SimpleNamespace(
+        output_delay_ms=500.0,
+        now_us=lambda: 10_000_000,
+        compute_server_time=lambda t: t + 500_000,
+    )
+    app = SimpleNamespace(_client=client)
+    assert SendspinApp._server_now_us(app) == 10_000_000  # type: ignore[arg-type]
