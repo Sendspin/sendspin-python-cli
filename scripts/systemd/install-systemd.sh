@@ -56,7 +56,7 @@ prompt_input() {
         read -r REPLY </dev/tty
         echo "${REPLY:-$default}"
     else
-        echo "Using default for $prompt: $default"
+        echo "Using default for $prompt: $default" >&2
         echo "$default"
     fi
 }
