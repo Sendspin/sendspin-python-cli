@@ -168,6 +168,11 @@ def list_input_devices() -> None:
             print(PORTAUDIO_NOT_FOUND_MESSAGE)
             sys.exit(1)
         raise
+    except Exception as e:
+        if PULSEAUDIO_UNREACHABLE_ERROR in str(e):
+            print(f"Error: {PULSEAUDIO_UNREACHABLE_MESSAGE}")
+            sys.exit(1)
+        raise
 
     try:
         devices = query_input_devices()
@@ -1069,9 +1074,17 @@ def main() -> int:
         except CLIError as e:
             print(f"Error: {e}")
             return e.exit_code
+        except ValueError as e:
+            print(f"Error: {e}")
+            return 1
         except OSError as e:
             if "PortAudio library not found" in str(e):
                 print(PORTAUDIO_NOT_FOUND_MESSAGE)
+                return 1
+            raise
+        except Exception as e:
+            if PULSEAUDIO_UNREACHABLE_ERROR in str(e):
+                print(f"Error: {PULSEAUDIO_UNREACHABLE_MESSAGE}")
                 return 1
             raise
 
