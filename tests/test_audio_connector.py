@@ -413,6 +413,21 @@ def test_max_volume_boundary_values() -> None:
     asyncio.run(exercise())
 
 
+def test_failed_startup_clamp_keeps_starting() -> None:
+    class _FailingController(_ScaledController):
+        async def set_state(self, volume: int, *, muted: bool) -> None:
+            raise RuntimeError("receiver is off")
+
+    async def exercise() -> None:
+        handler = AudioStreamHandler(
+            audio_device=_device(), max_volume=60, volume_controller=_FailingController(volume=90)
+        )
+        await handler.read_initial_volume()
+        assert handler.volume == 100
+
+    asyncio.run(exercise())
+
+
 def test_stream_end_closes_stream_not_just_clears(monkeypatch) -> None:
     """stream_end must fully close the stream (release the device), not just clear."""
     monkeypatch.setattr(audio_connector, "_AudioSyncWorker", _FakeWorker)

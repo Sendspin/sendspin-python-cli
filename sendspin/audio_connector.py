@@ -384,16 +384,22 @@ class AudioStreamHandler:
     async def read_initial_volume(self) -> None:
         """Read the effective initial volume state.
 
-        When an external volume backend is active, reads its logical volume/mute
-        state. Otherwise the constructor values are used as-is.
+        When an external volume backend is active, reads its output volume/mute
+        state and lowers the output to the maximum volume if above it. Otherwise
+        the constructor values are used as-is.
         """
         if self._volume_controller is None:
             return
 
         output_volume, self._muted = await self._volume_controller.get_state()
         if output_volume > self._max_volume:
-            output_volume = self._max_volume
-            await self._volume_controller.set_state(output_volume, muted=self._muted)
+            try:
+                await self._volume_controller.set_state(self._max_volume, muted=self._muted)
+                output_volume = self._max_volume
+            except Exception:
+                logger.exception(
+                    "Failed to lower the volume to the maximum of %d", self._max_volume
+                )
         self._volume = self._to_logical_volume(output_volume)
 
     async def start_volume_monitor(self) -> None:
