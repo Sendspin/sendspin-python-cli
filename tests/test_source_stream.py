@@ -17,6 +17,7 @@ class _FakeCapture:
         self.starts = 0
         self.stops = 0
         self.frames: list[bytes] = []
+        self.timestamps: list[int | None] = []
         self.start_gate: asyncio.Event | None = None
 
     async def start(self) -> None:
@@ -27,8 +28,9 @@ class _FakeCapture:
     async def stop(self) -> None:
         self.stops += 1
 
-    async def feed(self, pcm: bytes) -> None:
+    async def feed(self, pcm: bytes, capture_timestamp_us: int | None = None) -> None:
         self.frames.append(pcm)
+        self.timestamps.append(capture_timestamp_us)
 
 
 class _FakeConnection:
@@ -48,6 +50,10 @@ class _FakeClient:
 
     def create_source_capture(self, _audio_format: object) -> _FakeCapture:
         return self.capture
+
+    def now_us(self) -> int:
+        # Each frame is fed 27 ms after the previous one, later than its 20 ms length.
+        return 5_000_000 + len(self.capture.frames) * 27_000
 
 
 def _config(*, codec: AudioCodec = AudioCodec.PCM, line_sense: bool = False) -> SourceStreamConfig:
@@ -97,6 +103,19 @@ async def test_send_frame_streams_only_when_active() -> None:
     await streamer._begin_stream()  # noqa: SLF001
     await streamer._send_frame(pcm)  # noqa: SLF001
     assert client.capture.frames == [pcm]
+
+
+async def test_sine_frames_are_stamped_back_to_back() -> None:
+    """Sine frames carry contiguous capture times even when the loop wakes late."""
+    streamer, client = _make()
+    await streamer._begin_stream()  # noqa: SLF001
+    task = asyncio.create_task(streamer._stream_sine())  # noqa: SLF001
+    while len(client.capture.frames) < 5:
+        await asyncio.sleep(0)
+    task.cancel()
+
+    stamps = client.capture.timestamps[:5]
+    assert [b - a for a, b in zip(stamps, stamps[1:])] == [20_000] * 4  # type: ignore[operator]
 
 
 async def test_line_sense_reports_signal_changes() -> None:

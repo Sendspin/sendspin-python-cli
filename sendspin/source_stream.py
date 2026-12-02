@@ -125,14 +125,14 @@ class SourceStreamer:
                 await capture.stop()
             logger.info("Source streaming stopped")
 
-    async def _send_frame(self, pcm: bytes) -> None:
+    async def _send_frame(self, pcm: bytes, capture_timestamp_us: int | None = None) -> None:
         """Report signal (if line sensing) and stream the frame when active."""
         if self._config.line_sense:
             self._maybe_report_signal(pcm)
         async with self._command_lock:
             if not self._streaming.is_set() or self._capture is None:
                 return
-            await self._capture.feed(pcm)
+            await self._capture.feed(pcm, capture_timestamp_us)
 
     def _maybe_report_signal(self, pcm: bytes) -> None:
         level = calc_level(pcm)
@@ -149,15 +149,18 @@ class SourceStreamer:
         samples = cfg.samples_per_frame
         phase = 0.0
         increment = 2 * math.pi * cfg.sine_hz / cfg.sample_rate
-        frame_seconds = cfg.frame_ms / 1000
+        start_us = self._client.now_us()
+        sent = 0
         while True:
             buffer = bytearray()
             for _ in range(samples):
                 value = int(_SINE_AMPLITUDE * math.sin(phase) * 32767)
                 phase += increment
                 buffer.extend(struct.pack("<h", value) * cfg.channels)
-            await self._send_frame(bytes(buffer))
-            await asyncio.sleep(frame_seconds)
+            await self._send_frame(bytes(buffer), start_us + sent * 1_000_000 // cfg.sample_rate)
+            sent += samples
+            next_frame_us = start_us + sent * 1_000_000 // cfg.sample_rate
+            await asyncio.sleep(max(0, next_frame_us - self._client.now_us()) / 1_000_000)
 
     async def _stream_linein(self) -> None:
         import sounddevice  # noqa: PLC0415
