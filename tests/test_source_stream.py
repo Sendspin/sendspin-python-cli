@@ -22,6 +22,7 @@ class _FakeCapture:
         self.frames: list[bytes] = []
         self.timestamps: list[int | None] = []
         self.start_gate: asyncio.Event | None = None
+        self.ended = False
 
     async def start(self) -> None:
         self.starts += 1
@@ -32,6 +33,8 @@ class _FakeCapture:
         self.stops += 1
 
     async def feed(self, pcm: bytes, capture_timestamp_us: int | None = None) -> None:
+        if self.ended:
+            raise RuntimeError("Source stream is not active")
         self.frames.append(pcm)
         self.timestamps.append(capture_timestamp_us)
 
@@ -107,6 +110,17 @@ async def test_send_frame_streams_only_when_active() -> None:
     await streamer._begin_stream()  # noqa: SLF001
     await streamer._send_frame(pcm)  # noqa: SLF001
     assert client.capture.frames == [pcm]
+
+
+async def test_frame_after_the_server_ended_the_stream_is_dropped() -> None:
+    """A frame fed between a server stop and the stop callback doesn't end capture."""
+    streamer, client = _make()
+    await streamer._begin_stream()  # noqa: SLF001
+    client.capture.ended = True
+
+    await streamer._send_frame(b"\x01\x02\x03\x04" * 16)  # noqa: SLF001
+
+    assert client.capture.frames == []
 
 
 async def test_sine_frames_are_stamped_back_to_back() -> None:

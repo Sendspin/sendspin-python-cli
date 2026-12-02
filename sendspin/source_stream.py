@@ -136,7 +136,11 @@ class SourceStreamer:
         async with self._command_lock:
             if not self._streaming.is_set() or self._capture is None:
                 return
-            await self._capture.feed(pcm, capture_timestamp_us)
+            try:
+                await self._capture.feed(pcm, capture_timestamp_us)
+            except RuntimeError as err:
+                # A server stop or a disconnect ends the stream before this streamer hears of it.
+                logger.debug("Dropped a captured frame: %s", err)
 
     def _maybe_report_signal(self, pcm: bytes) -> None:
         self._detect_signal(pcm)
