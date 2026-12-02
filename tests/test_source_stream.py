@@ -249,6 +249,17 @@ async def test_handle_source_command_dispatches_start_stop() -> None:
     assert client.capture.stops == 1
 
 
+async def test_start_after_the_server_dropped_the_role_streams_again() -> None:
+    """A start after the SDK ended the stream on its own opens a new one."""
+    streamer, client = _make()
+    await streamer._begin_stream()  # noqa: SLF001
+
+    await streamer._begin_stream()  # noqa: SLF001
+
+    assert client.capture.starts == 2
+    assert streamer.streaming
+
+
 async def test_stop_waits_for_in_progress_start() -> None:
     """A quick stop cannot be overtaken by an unfinished start."""
     streamer, client = _make()

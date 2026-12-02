@@ -103,8 +103,8 @@ class SourceStreamer:
 
     async def _begin_stream(self) -> None:
         async with self._command_lock:
-            if self._streaming.is_set():
-                return
+            # aiosendspin passes on only a start that opens a new stream, also after it ended the
+            # last one itself because the server dropped the source role.
             cfg = self._config
             capture = self._client.create_source_capture(
                 SupportedAudioFormat(
