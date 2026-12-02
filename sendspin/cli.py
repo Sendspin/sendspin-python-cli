@@ -57,7 +57,7 @@ PULSEAUDIO_UNREACHABLE_MESSAGE = (
 
 PLAYER_APP_SENTINEL = "player"
 EXPLICIT_APPS = frozenset(
-    {PLAYER_APP_SENTINEL, "daemon", "serve", "audio-devices", "servers", "clients"}
+    {PLAYER_APP_SENTINEL, "daemon", "serve", "source", "audio-devices", "servers", "clients"}
 )
 TOP_LEVEL_ACTIONS = frozenset({"-h", "--help", "--version"})
 
@@ -167,6 +167,45 @@ def list_audio_devices() -> None:
                 print()
                 for name, description in recommended:
                     print(f"  {name:<12} {description}")
+
+
+def list_input_devices() -> None:
+    """List all available audio input (capture) devices."""
+    try:
+        from sendspin.audio_devices import query_input_devices
+    except OSError as e:
+        if "PortAudio library not found" in str(e):
+            print(PORTAUDIO_NOT_FOUND_MESSAGE)
+            sys.exit(1)
+        raise
+    except Exception as e:
+        if PULSEAUDIO_UNREACHABLE_ERROR in str(e):
+            print(f"Error: {PULSEAUDIO_UNREACHABLE_MESSAGE}")
+            sys.exit(1)
+        raise
+
+    try:
+        devices = query_input_devices()
+    except OSError as e:
+        if "PortAudio library not found" in str(e):
+            print(PORTAUDIO_NOT_FOUND_MESSAGE)
+            sys.exit(1)
+        raise
+
+    print("Available audio input devices:")
+    print()
+    for device in devices:
+        default_marker = " (default)" if device.is_default else ""
+        print(
+            f"  [{device.index}] {device.name}{default_marker}\n"
+            f"       Channels: {device.input_channels}, "
+            f"Sample rate: {device.sample_rate} Hz"
+        )
+    if devices:
+        default = next((d for d in devices if d.is_default), devices[0])
+        print(
+            f"\nTo capture from an input device:\n  sendspin source --audio-device {default.index}"
+        )
 
 
 def _add_player_runtime_options(target: ArgumentTarget, *, suppress_defaults: bool = False) -> None:
@@ -334,6 +373,102 @@ def _add_player_actions(target: ArgumentTarget, *, suppress_defaults: bool = Fal
         action="store_true",
         default=argparse.SUPPRESS if suppress_defaults else False,
         help=argparse.SUPPRESS,
+    )
+
+
+def _signal_threshold(value: str) -> int:
+    threshold = int(value)
+    if not -90 <= threshold <= -1:
+        raise argparse.ArgumentTypeError("must be from -90 to -1")
+    return threshold
+
+
+def _add_source_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    """Add the ``source`` app parser (capture a local input into Sendspin)."""
+    source_parser = subparsers.add_parser(
+        "source",
+        help="Capture a local audio input and stream it to a server",
+        description=(
+            "Run as a Sendspin source client: capture audio from a local input "
+            "(line-in/microphone, or a synthetic sine test tone) and stream it to a "
+            "server, which mixes and distributes it to players. The server decides "
+            "when the source starts and stops streaming."
+        ),
+    )
+    source_parser.add_argument(
+        "--url",
+        default=None,
+        help=(
+            "WebSocket URL of the Sendspin server to connect to. "
+            "If omitted, listen for incoming server connections via mDNS."
+        ),
+    )
+    source_parser.add_argument(
+        "--port",
+        type=int,
+        default=None,
+        dest="listen_port",
+        help="Port to listen on for incoming server connections (default: 8929)",
+    )
+    source_parser.add_argument(
+        "--interface",
+        default=None,
+        help=(
+            "IP address of the network interface to listen on for incoming server "
+            "connections and to advertise via mDNS"
+        ),
+    )
+    source_parser.add_argument("--name", default=None, help="Friendly name for this source client")
+    source_parser.add_argument(
+        "--input",
+        dest="source_input",
+        choices=["sine", "linein"],
+        default=None,
+        help="Capture source: 'linein' (real input device) or 'sine' (test tone)",
+    )
+    source_parser.add_argument(
+        "--audio-device",
+        dest="source_device",
+        default=None,
+        help=("Audio input device by index or name prefix (see 'sendspin audio-devices inputs')"),
+    )
+    source_parser.add_argument(
+        "--codec",
+        dest="source_codec",
+        choices=["pcm", "opus", "flac"],
+        default=None,
+        help="Codec to encode captured audio with (default: pcm)",
+    )
+    source_parser.add_argument(
+        "--sample-rate",
+        dest="source_sample_rate",
+        type=int,
+        default=None,
+        help="Capture sample rate in Hz",
+    )
+    source_parser.add_argument(
+        "--channels", dest="source_channels", type=int, default=None, help="Capture channel count"
+    )
+    source_parser.add_argument(
+        "--signal-threshold",
+        dest="source_signal_threshold",
+        type=_signal_threshold,
+        default=None,
+        help=(
+            "Input level in dBFS, from -90 to -1, above which the source tells the server "
+            "it has a signal (default: -50)"
+        ),
+    )
+    source_parser.add_argument(
+        "--settings-dir",
+        default=None,
+        help="Directory to store settings (default: ~/.config/sendspin)",
+    )
+    source_parser.add_argument(
+        "--log-level",
+        default=None,
+        choices=["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"],
+        help="Logging level to use (default: INFO)",
     )
 
 
@@ -578,6 +713,9 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
     )
 
+    # Source subcommand
+    _add_source_parser(subparsers)
+
     # audio-devices subcommand
     audio_devices_parser = subparsers.add_parser(
         "audio-devices",
@@ -593,6 +731,11 @@ def _build_parser() -> argparse.ArgumentParser:
         "list",
         help="List available audio output devices",
         description="List all available audio output devices and exit.",
+    )
+    audio_devices_sub.add_parser(
+        "inputs",
+        help="List available audio input (capture) devices",
+        description="List all available audio input (capture) devices and exit.",
     )
 
     # servers subcommand
@@ -786,6 +929,102 @@ async def _run_serve_mode(args: argparse.Namespace) -> int:
     return await run_server(serve_config)
 
 
+async def _run_source_mode(args: argparse.Namespace) -> int:
+    """Run as a source client: capture a local input and stream it to a server."""
+    from aiosendspin.client import SendspinClient as _SendspinClient
+    from aiosendspin.client import PairingSupport
+    from aiosendspin.models.source import (
+        ClientHelloSourceSupport,
+        ClientHelloSourceFeatures,
+    )
+    from aiosendspin.models.types import AudioCodec, Roles
+
+    from sendspin.connections import ClientConnections
+    from sendspin.settings import get_source_settings
+    from sendspin.source_stream import SourceStreamConfig, SourceStreamer
+
+    settings = await get_source_settings(args.settings_dir)
+
+    url = args.url or settings.url
+    device = args.source_device or settings.audio_device
+    # A device implies real line-in capture unless the user asked for the sine tone.
+    input_kind = args.source_input or settings.input or "linein"
+    if args.source_device is not None and args.source_input is None:
+        input_kind = "linein"
+    codec_str = args.source_codec or settings.codec or "pcm"
+    sample_rate = args.source_sample_rate or settings.sample_rate or 48000
+    channels = args.source_channels or settings.channels
+    signal_threshold = args.source_signal_threshold or settings.signal_threshold or -50
+    listen_port = args.listen_port or settings.listen_port or 8929
+    interface = args.interface or settings.interface
+    log_level = args.log_level or settings.log_level or "INFO"
+    logging.basicConfig(level=getattr(logging, log_level))
+    if channels is None:
+        channels = 2
+        if input_kind == "linein":
+            from sendspin.audio_devices import resolve_input_device
+
+            channels = min(channels, resolve_input_device(device).input_channels)
+
+    client_name = _resolve_client_name(args.name or settings.name)
+    identity = await get_client_identity("source", args.settings_dir)
+    pairing_store = await get_client_pairing_store("source", args.settings_dir)
+    codec = AudioCodec(codec_str)
+
+    config = SourceStreamConfig(
+        codec=codec,
+        input_kind=input_kind,
+        device=device,
+        sample_rate=sample_rate,
+        channels=channels,
+        signal_threshold_db=signal_threshold,
+    )
+    # The capture format is announced per stream in client_stream/start; there is
+    # no format negotiation in client/hello.
+    support = ClientHelloSourceSupport(features=ClientHelloSourceFeatures(line_sense=True))
+
+    async def display_pairing_code(pairing_code: str | None, *, grouped: str | None) -> None:
+        if grouped is not None:
+            LOGGER.info("Pairing required: enter pairing code %s on the server.", grouped)
+
+    client = _SendspinClient(
+        identity=identity,
+        client_name=client_name,
+        roles=[Roles.SOURCE],
+        pairing_store=pairing_store,
+        pairing_support=PairingSupport(
+            pairing_code_display=display_pairing_code, offer_static_pairing_code=False
+        ),
+        source_support=support,
+    )
+    client.open_pairing_window()
+    streamer = SourceStreamer(client, config)
+    client.add_server_command_listener(streamer.handle_source_command)
+
+    LOGGER.info("Source client '%s' (%s, %s)", identity.peer_id, input_kind, codec.value)
+    connections = ClientConnections(client, streamer.reset)
+    capture_task = asyncio.create_task(streamer.run())
+    connection_task = asyncio.create_task(
+        connections.dial(url)
+        if url is not None
+        else connections.listen(
+            port=listen_port, client_name=client_name, host=interface or "0.0.0.0"
+        )
+    )
+    try:
+        done, _ = await asyncio.wait(
+            {capture_task, connection_task}, return_when=asyncio.FIRST_COMPLETED
+        )
+        for task in done:
+            task.result()
+    finally:
+        for task in (capture_task, connection_task):
+            task.cancel()
+        await asyncio.gather(capture_task, connection_task, return_exceptions=True)
+        await client.disconnect()
+    return 0
+
+
 async def _run_daemon_mode(
     args: argparse.Namespace,
     settings: ClientSettings,
@@ -841,10 +1080,38 @@ def main() -> int:
             traceback.print_exc()
             return 1
 
+    # Handle source subcommand
+    if args.command == "source":
+        from sendspin.source_stream import InputStoppedError
+
+        try:
+            return asyncio.run(_run_source_mode(args))
+        except KeyboardInterrupt:
+            return 0
+        except CLIError as e:
+            print(f"Error: {e}")
+            return e.exit_code
+        except (ValueError, InputStoppedError) as e:
+            print(f"Error: {e}")
+            return 1
+        except OSError as e:
+            if "PortAudio library not found" in str(e):
+                print(PORTAUDIO_NOT_FOUND_MESSAGE)
+                return 1
+            raise
+        except Exception as e:
+            if PULSEAUDIO_UNREACHABLE_ERROR in str(e):
+                print(f"Error: {PULSEAUDIO_UNREACHABLE_MESSAGE}")
+                return 1
+            raise
+
     # Handle utility subcommands
     if args.command == "audio-devices":
         if args.audio_devices_command == "list":
             list_audio_devices()
+            return 0
+        if args.audio_devices_command == "inputs":
+            list_input_devices()
             return 0
 
     if args.command == "servers":

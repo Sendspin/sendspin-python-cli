@@ -369,6 +369,69 @@ Use `--manufacturer` and `--product-name` to override the device identity report
 sendspin daemon --name "Living Room" --manufacturer "Acme" --product-name "Living Room Speaker"
 ```
 
+### Source Mode
+
+Run as a **source** client to capture audio from a local input (line-in, turntable,
+Bluetooth receiver, or microphone) and stream it *into* Sendspin. The server mixes
+and distributes it to players like any other audio, so an analog input on one machine
+can play back synchronized across the whole group.
+
+```bash
+# Capture the default input device and wait for a server to connect
+sendspin source
+
+# Connect to a specific server, with a specific input device and codec
+sendspin source --url ws://192.168.1.50:8927/sendspin --audio-device 2 --codec flac
+
+# Stream a 440 Hz sine test tone (no capture hardware needed)
+sendspin source --input sine
+```
+
+List available capture devices:
+
+```bash
+sendspin audio-devices inputs
+```
+
+Key options:
+
+- `--url`: server to connect to. Without it, the source listens on `--port` (default 8929) and advertises itself via mDNS, so servers on the network connect to it, like the [daemon](#daemon-mode).
+- `--input {linein,sine}`: capture from a real input device, or generate a sine test tone. Defaults to `linein`; passing `--audio-device` implies `linein`.
+- `--audio-device`: input device index or name prefix (see `audio-devices inputs`).
+- `--codec {pcm,opus,flac}`: codec used to encode captured audio before sending (default `pcm`). Capture is 16-bit.
+- `--sample-rate` / `--channels`: capture format (default 48000 Hz, 2 channels, or 1 for a mono input).
+- `--interface`: IP address of the network interface to listen and advertise on (see [Network Interface Binding](#network-interface-binding)).
+- `--signal-threshold`: input level in dBFS, from -90 to -1, above which the source tells the server it has a signal (default -50). It reports a signal after half a second above the threshold, and no signal after 5 seconds below it.
+
+The **server** decides when a source streams: a source stays idle until the server
+sends a `start` command, and stops on `stop` or disconnect.
+
+The input device stays open while the source runs, so it can tell the server whether the
+input has audio. With a microphone, the system's microphone indicator stays on.
+
+Unlike the player, the source keeps unpaired access off, so only a server it has paired
+with can start it. On the first connection to a server, it logs a pairing code to enter
+on the server.
+
+Each option can also be set in `~/.config/sendspin/settings-source.json`, with the
+command line taking precedence. The source only reads this file:
+
+```json
+{
+  "name": "Turntable",
+  "url": null,
+  "listen_port": 8929,
+  "interface": null,
+  "input": "linein",
+  "audio_device": "USB Audio",
+  "codec": "flac",
+  "sample_rate": 48000,
+  "channels": 2,
+  "signal_threshold": -50,
+  "log_level": "INFO"
+}
+```
+
 ### Hooks
 
 You can run external commands when audio streams start or stop. This is useful for controlling amplifiers, lighting, or other home automation:
@@ -441,7 +504,7 @@ sendspin daemon --interface 192.168.1.5
 The `--interface` option takes the **IP address** of the interface to use. This affects:
 
 - **mDNS discovery**: only servers advertising on that interface will be found.
-- **Daemon listening mode** (no `--url`): the incoming-connection server binds only to that IP, so servers on other interfaces (e.g., the WAN) cannot connect.
+- **Daemon and source listening mode** (no `--url`): the incoming-connection server binds only to that IP, so servers on other interfaces (e.g., the WAN) cannot connect.
 
 This is useful when you want Sendspin to be accessible only on your LAN, not on the internet-facing interface.
 

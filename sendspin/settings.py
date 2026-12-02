@@ -319,6 +319,59 @@ class ServeSettings(BaseSettings):
         return False
 
 
+@dataclass
+class SourceSettings(BaseSettings):
+    """Settings for source mode (capturing a local input into Sendspin)."""
+
+    url: str | None = None
+    input: str | None = None
+    audio_device: str | None = None
+    codec: str | None = None
+    sample_rate: int | None = None
+    channels: int | None = None
+    signal_threshold: int | None = None
+    interface: str | None = None
+
+    def _load(self) -> bool:
+        """Load settings from the settings file (blocking I/O)."""
+        if self._settings_file is None or not self._settings_file.exists():
+            logger.debug("Settings file does not exist: %s", self._settings_file)
+            return False
+
+        try:
+            data = json.loads(self._settings_file.read_text())
+            self.name = data.get("name")
+            self.log_level = data.get("log_level")
+            self.listen_port = data.get("listen_port")
+            self.url = data.get("url")
+            self.input = data.get("input")
+            self.audio_device = data.get("audio_device")
+            self.codec = data.get("codec")
+            self.sample_rate = data.get("sample_rate")
+            self.channels = data.get("channels")
+            self.signal_threshold = data.get("signal_threshold")
+            self.interface = data.get("interface")
+            logger.info("Loaded settings from %s", self._settings_file)
+        except (json.JSONDecodeError, OSError) as e:
+            logger.warning("Failed to load settings from %s: %s", self._settings_file, e)
+        return False
+
+
+async def get_source_settings(config_dir: str | None = None) -> SourceSettings:
+    """Create and load source-mode settings.
+
+    Args:
+        config_dir: Optional directory to store settings. Defaults to ~/.config/sendspin.
+
+    Returns:
+        SourceSettings instance with settings loaded from disk.
+    """
+    config_path = Path(config_dir) if config_dir else Path.home() / ".config" / "sendspin"
+    settings = SourceSettings(_settings_file=config_path / "settings-source.json")
+    await settings.load()
+    return settings
+
+
 async def get_client_settings(
     mode: Literal["tui", "daemon"], config_dir: str | None = None
 ) -> ClientSettings:
@@ -387,7 +440,7 @@ def _load_identity(path: Path, settings_path: Path) -> Identity:
 
 
 async def get_client_identity(
-    mode: Literal["tui", "daemon"], config_dir: str | None = None
+    mode: Literal["tui", "daemon", "source"], config_dir: str | None = None
 ) -> Identity:
     """Load this client's persistent Noise identity, generating one on first run.
 
@@ -403,7 +456,7 @@ async def get_client_identity(
 
 
 async def get_client_pairing_store(
-    mode: Literal["tui", "daemon"], config_dir: str | None = None
+    mode: Literal["tui", "daemon", "source"], config_dir: str | None = None
 ) -> FileClientPairingStore:
     """Open this client's persistent pairing-record store, seeding one on first run."""
     path = _config_path(config_dir) / f"pairing-store-{mode}.json"
