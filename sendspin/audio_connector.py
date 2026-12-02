@@ -385,9 +385,9 @@ class AudioStreamHandler:
         """Read the effective initial volume state.
 
         When an external volume backend is active, reads its output volume/mute
-        state, and applies it in the background when the backend can't read the
-        device or the output is above the maximum volume. Otherwise the
-        constructor values are used as-is.
+        state, and applies it in the background, capped at the maximum volume,
+        when the backend can't read the device or the output is above the
+        maximum. Otherwise the constructor values are used as-is.
         """
         if self._volume_controller is None:
             return

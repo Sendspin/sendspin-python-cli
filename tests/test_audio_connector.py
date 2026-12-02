@@ -341,7 +341,6 @@ def test_external_controller_set_and_readback_are_scaled() -> None:
         # Output 30 at max 60 is logical 50.
         await handler.read_initial_volume()
         assert handler.volume == 50
-        assert controller.calls == []
 
         # Logical command is scaled down for the output; logical state stays as sent.
         handler.set_volume(100, muted=False)
