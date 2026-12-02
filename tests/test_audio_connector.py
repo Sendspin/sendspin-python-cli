@@ -615,3 +615,21 @@ def test_format_change_before_stream_start_plays_old_audio_out(monkeypatch) -> N
         ("format", _pcm(96_000)),
         ("submit", 2),
     ]
+
+
+def test_second_format_change_during_drain_uses_its_own_format(monkeypatch) -> None:
+    def hold_drain(player: _FakePlayer) -> None:
+        player.requires_start = False
+        player.drain_allowed.clear()
+
+    chunks = [(1, _pcm(44_100)), (2, _pcm(96_000)), (3, _pcm(48_000))]
+    events = _run_worker(monkeypatch, chunks, 6, setup=hold_drain)
+
+    assert events == [
+        ("format", _pcm(44_100)),
+        ("submit", 1),
+        ("format", _pcm(96_000)),
+        ("submit", 2),
+        ("format", _pcm(48_000)),
+        ("submit", 3),
+    ]
