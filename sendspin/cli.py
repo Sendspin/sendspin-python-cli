@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import errno
 import logging
 import os
 import socket
@@ -381,6 +382,11 @@ def _build_parser() -> argparse.ArgumentParser:
         default=1,
         help="Number of server worker processes (default: 1)",
     )
+    serve_parser.add_argument(
+        "--allow-unencrypted",
+        action="store_true",
+        help="Accept older players that don't support encryption",
+    )
 
     # Daemon subcommand
     daemon_parser = subparsers.add_parser(
@@ -713,6 +719,7 @@ async def _run_serve_mode(args: argparse.Namespace) -> int:
         port=args.port,
         name=args.name,
         clients=args.clients or settings.clients,
+        allow_unencrypted=args.allow_unencrypted,
     )
     if args.workers < 1:
         print("Error: --workers must be at least 1")
@@ -853,8 +860,18 @@ async def _run_client_mode(args: argparse.Namespace) -> int:
     mode: Literal["tui", "daemon"] = "daemon" if is_daemon else "tui"
     settings_dir = getattr(args, "settings_dir", None)
     settings = await get_client_settings(mode, settings_dir)
-    identity = await get_client_identity(mode, settings_dir)
-    pairing_store = await get_client_pairing_store(mode, settings_dir)
+    try:
+        identity = await get_client_identity(mode, settings_dir)
+        pairing_store = await get_client_pairing_store(mode, settings_dir)
+    except OSError as e:
+        if e.errno != errno.EROFS:
+            raise
+        raise CLIError(
+            f"Can't write {e.filename} because the file system is read-only. "
+            "If Sendspin runs as a systemd service, rerun the install script, or remove "
+            "ProtectHome=read-only from /etc/systemd/system/sendspin.service and run "
+            "'sudo systemctl daemon-reload && sudo systemctl restart sendspin'."
+        ) from e
 
     # Apply settings as defaults for CLI arguments (CLI > settings > hard-coded)
     url_from_settings = False

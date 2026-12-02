@@ -96,6 +96,12 @@ Your client name, audio device selection, and other settings in `~/.config/sends
 
 > **Note:** You do **not** need to uninstall and reinstall when updating. Your configuration (client name, audio device, delay settings) is stored separately and will be preserved.
 
+**Service installed before 2026-01-20:** these units mark the home folder read-only (`ProtectHome=read-only`), so newer versions can't save their client identity and exit with a "read-only" error. Rerun the [install script](#install-as-daemon-systemd-linux) to update the unit, or remove the `ProtectHome=read-only` line from `/etc/systemd/system/sendspin.service` and run:
+
+```bash
+sudo systemctl daemon-reload && sudo systemctl restart sendspin
+```
+
 ## Configuration Options
 
 Sendspin stores settings in JSON configuration files that persist between sessions. All command-line arguments can also be set in the config file, with CLI arguments taking precedence over stored settings.
@@ -452,6 +458,12 @@ sendspin serve https://retro.dancewave.online/retrodance.mp3
 uvx sendspin serve /path/to/media.mp3
 # Connect to specific clients
 sendspin serve --demo --client ws://192.168.1.50:8927/sendspin --client ws://192.168.1.51:8927/sendspin
+```
+
+By default, only players that support encryption can connect. Add `--allow-unencrypted` to also accept older players from before the Sendspin 1.0 release candidate:
+
+```bash
+sendspin serve --demo --allow-unencrypted
 ```
 
 ### Multi-Worker Mode

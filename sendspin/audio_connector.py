@@ -50,13 +50,6 @@ class _SetVolumeWorkItem:
 
 
 @dataclass(slots=True)
-class _DelayChangeWorkItem:
-    """Delay change notification for the synchronous audio worker."""
-
-    delta_us: int
-
-
-@dataclass(slots=True)
 class _StopWorkItem:
     """Stop signal for the synchronous audio worker."""
 
@@ -67,12 +60,7 @@ class _CloseStreamWorkItem:
 
 
 type _AudioWorkItem = (
-    _ChunkWorkItem
-    | _ClearWorkItem
-    | _SetVolumeWorkItem
-    | _DelayChangeWorkItem
-    | _StopWorkItem
-    | _CloseStreamWorkItem
+    _ChunkWorkItem | _ClearWorkItem | _SetVolumeWorkItem | _StopWorkItem | _CloseStreamWorkItem
 )
 
 
@@ -134,10 +122,6 @@ class _AudioSyncWorker:
     def close_stream(self) -> None:
         """Clear queued audio and close the stream to release the audio device."""
         self._enqueue(_CloseStreamWorkItem())
-
-    def notify_delay_change(self, delta_us: int) -> None:
-        """Notify the worker that static delay changed."""
-        self._enqueue(_DelayChangeWorkItem(delta_us=delta_us))
 
     def set_volume(self, volume: int, *, muted: bool) -> None:
         """Update software volume and forward to worker if enabled."""
@@ -224,10 +208,6 @@ class _AudioSyncWorker:
                 current_format = None  # force set_format() when next track begins
                 continue
 
-            if item_type is _DelayChangeWorkItem:
-                player.apply_delay_change(cast(_DelayChangeWorkItem, item).delta_us)
-                continue
-
             if item_type is _SetVolumeWorkItem:
                 if self._use_software_volume:
                     volume_item = cast(_SetVolumeWorkItem, item)
@@ -271,9 +251,6 @@ class _AudioSyncWorker:
                         software_volume = vol.volume
                         software_muted = vol.muted
                         player.set_volume(software_volume, muted=software_muted)
-                        continue
-                    if drain_type is _DelayChangeWorkItem:
-                        player.apply_delay_change(cast(_DelayChangeWorkItem, drain_item).delta_us)
                         continue
                     # Buffer incoming new-format chunks during drain
                     buffered_chunks.append(cast(_ChunkWorkItem, drain_item))
@@ -379,6 +356,8 @@ class AudioStreamHandler:
         self._client_unsubscribers: list[Callable[[], None]] = []
 
         self._volume_controller: VolumeController | None = volume_controller
+        self._pending_external_volume: tuple[int, bool] | None = None
+        self._external_volume_task: asyncio.Task[None] | None = None
         self._chunks_dropping = False
 
     @property
@@ -424,7 +403,9 @@ class AudioStreamHandler:
             muted: Muted state.
         """
         if self._volume_controller is not None:
-            create_task(self._set_external_volume(volume, muted=muted))
+            self._pending_external_volume = (volume, muted)
+            if self._external_volume_task is None or self._external_volume_task.done():
+                self._external_volume_task = create_task(self._apply_external_volume())
             return
 
         if self._audio_worker is not None:
@@ -432,11 +413,18 @@ class AudioStreamHandler:
 
         self._publish_volume_state(volume, muted)
 
-    async def _set_external_volume(self, volume: int, *, muted: bool) -> None:
-        """Apply volume through the external controller and update logical state."""
+    async def _apply_external_volume(self) -> None:
+        """Apply the latest requested volume through the external controller, one at a time."""
         assert self._volume_controller is not None
-        await self._volume_controller.set_state(volume, muted=muted)
-        self._publish_volume_state(volume, muted)
+        while self._pending_external_volume is not None:
+            volume, muted = self._pending_external_volume
+            self._pending_external_volume = None
+            try:
+                await self._volume_controller.set_state(volume, muted=muted)
+            except Exception:
+                logger.exception("Failed to set external volume to %d", volume)
+                continue
+            self._publish_volume_state(volume, muted)
 
     def _publish_volume_state(self, volume: int, muted: bool) -> None:
         """Store and broadcast a new logical volume state if it changed."""
@@ -498,12 +486,6 @@ class AudioStreamHandler:
         )
         if not self._audio_worker.is_running():
             raise RuntimeError("Audio worker failed to start")
-
-    def notify_delay_change(self, delta_us: int) -> None:
-        """Notify the audio worker that static delay changed."""
-        worker = self._audio_worker
-        if worker is not None and worker.is_running():
-            worker.notify_delay_change(delta_us)
 
     def _clear_audio_worker(self) -> None:
         """Clear worker queue when worker is available."""
@@ -598,5 +580,8 @@ class AudioStreamHandler:
         self.detach_client()
         await self.handle_disconnect()
 
+        if self._external_volume_task is not None:
+            # Let a queued volume reach the controller, bounded for a stuck backend.
+            await asyncio.wait({self._external_volume_task}, timeout=10)
         if self._volume_controller is not None:
             await self._volume_controller.stop_monitoring()
