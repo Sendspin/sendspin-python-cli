@@ -72,6 +72,7 @@ install_package() {
     case "$PKG_MGR:$canonical_name" in
         pacman:libportaudio2) pkg_name="portaudio" ;;
         pacman:libopenblas0) pkg_name="openblas" ;;
+        dnf:libportaudio2|yum:libportaudio2) pkg_name="portaudio" ;;
         dnf:libopenblas0|yum:libopenblas0) pkg_name="openblas" ;;
         # Additional mappings can be added here as needed
     esac
