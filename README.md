@@ -382,18 +382,20 @@ Key options:
 - `--input {linein,sine}` — capture from a real input device, or generate a sine test tone. Defaults to `linein`; passing `--device` implies `linein`.
 - `--device` — input device index, name, or raw ALSA PCM name (see `audio-devices inputs`; raw ALSA capture requires `arecord`).
 - `--codec {pcm,opus,flac}` — codec used to encode captured audio before sending (default `pcm`). Capture is 16-bit.
-- `--sample-rate` / `--channels` — capture format (default 48000 Hz, 2 channels, or 1 for a mono input).
-- `--signal-threshold-db`: input level (dBFS RMS) above which the source tells the server it has a signal (default -50). The sine tone always has one.
+- `--sample-rate` / `--channels`: capture format (default 48000 Hz, 2 channels, or 1 for a mono input).
+- `--signal-threshold-db`: input level (dBFS RMS) above which the source tells the server it has a signal (default -50).
 
 The **server** decides when a source streams: a source stays idle until the server
-sends a `start` command, and stops on `stop` or disconnect. This is a policy the
-server application makes for itself — the `aiosendspin` library never starts a
-source on its own — so a source connected to a server that does not ask for audio
-stays idle by design. A device may run both the `source` and `player` roles; when
-it does, it never plays its captured input locally — it only plays back what the
-server distributes, staying in sync with the group.
+sends a `start` command, and stops on `stop` or disconnect.
 
-Source-mode preferences (client id, last server, input/codec defaults) are persisted
+The input device stays open while the source runs, so it can tell the server whether the
+input has audio. With a microphone, the system's microphone indicator stays on.
+
+Unlike the player, the source keeps unpaired access off, so only a server it has paired
+with can start it. On the first connection to a server, it prints a pairing code to enter
+on the server.
+
+Source-mode preferences (name, last server, input/codec defaults) are persisted
 to `~/.config/sendspin/settings-source.json`.
 
 ### Hooks
