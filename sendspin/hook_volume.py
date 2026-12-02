@@ -23,6 +23,8 @@ class HookVolumeController:
     volume and mute state remain persisted separately in settings.
     """
 
+    reads_device_state = False
+
     def __init__(self, command: str, settings: ClientSettings) -> None:
         """Initialize the controller."""
         argv = shlex.split(command)

@@ -218,6 +218,8 @@ class AlsaVolumeController:
     on the ALSA card, giving true hardware volume control on DAC HATs.
     """
 
+    reads_device_state = True
+
     def __init__(self, card: int | str, element: str) -> None:
         self._card = str(card)
         self._element = element

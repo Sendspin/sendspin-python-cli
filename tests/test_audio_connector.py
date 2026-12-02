@@ -110,6 +110,8 @@ class _FakeClient:
 
 
 class _FakeHookController:
+    reads_device_state = False
+
     def __init__(self, settings: ClientSettings) -> None:
         self.settings = settings
         self.calls: list[tuple[int, bool]] = []
@@ -260,10 +262,30 @@ def test_external_volume_controller_updates_logical_volume(tmp_path) -> None:
         handler.set_volume(41, muted=False)
         await asyncio.sleep(0)
 
-        assert controller.calls == [(41, False)]
+        assert controller.calls == [(22, True), (41, False)]
         assert handler.volume == 41
         assert handler.muted is False
         assert changes == [(41, False)]
+
+    asyncio.run(exercise())
+
+
+def test_startup_does_not_write_controller_that_reads_device_state(tmp_path) -> None:
+    class _DeviceController(_FakeHookController):
+        reads_device_state = True
+
+    async def exercise() -> None:
+        settings = ClientSettings(_settings_file=tmp_path / "settings.json", player_volume=22)
+        controller = _DeviceController(settings)
+        handler = AudioStreamHandler(
+            audio_device=SimpleNamespace(index=0, name="Fake Device"),
+            volume_controller=controller,
+        )
+
+        await handler.read_initial_volume()
+        await asyncio.sleep(0)
+
+        assert controller.calls == []
 
     asyncio.run(exercise())
 

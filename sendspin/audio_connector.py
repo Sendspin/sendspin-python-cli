@@ -374,12 +374,15 @@ class AudioStreamHandler:
         """Read the effective initial volume state.
 
         When an external volume backend is active, reads its logical volume/mute
-        state. Otherwise the constructor values are used as-is.
+        state, and applies it in the background when the backend can't read the
+        device. Otherwise the constructor values are used as-is.
         """
         if self._volume_controller is None:
             return
 
         self._volume, self._muted = await self._volume_controller.get_state()
+        if not self._volume_controller.reads_device_state:
+            self.set_volume(self._volume, muted=self._muted)
 
     async def start_volume_monitor(self) -> None:
         """Start external volume monitoring if applicable."""
