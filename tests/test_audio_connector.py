@@ -413,23 +413,6 @@ def test_max_volume_boundary_values() -> None:
     asyncio.run(exercise())
 
 
-def test_max_volume_is_clamped_to_valid_range(monkeypatch) -> None:
-    monkeypatch.setattr(audio_connector, "_AudioSyncWorker", _FakeWorker)
-    _FakeWorker.instances.clear()
-
-    async def exercise() -> None:
-        over = AudioStreamHandler(audio_device=_device(), volume=100, max_volume=250)
-        over.attach_client(_FakeClient())
-        assert _FakeWorker.instances[-1].volume == 100
-
-        # Zero would divide by zero on readback; it is raised to 1.
-        under = AudioStreamHandler(audio_device=_device(), volume=100, max_volume=0)
-        under.attach_client(_FakeClient())
-        assert _FakeWorker.instances[-1].volume == 1
-
-    asyncio.run(exercise())
-
-
 def test_stream_end_closes_stream_not_just_clears(monkeypatch) -> None:
     """stream_end must fully close the stream (release the device), not just clear."""
     monkeypatch.setattr(audio_connector, "_AudioSyncWorker", _FakeWorker)

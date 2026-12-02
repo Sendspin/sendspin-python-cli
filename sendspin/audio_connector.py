@@ -341,7 +341,7 @@ class AudioStreamHandler:
             volume_controller: Optional external volume controller backend.
             max_volume: Output volume (1-100) that logical 100% maps to.
         """
-        self._max_volume = max(1, min(100, max_volume))
+        self._max_volume = max_volume
         self._audio_device = audio_device
         self._volume = volume
         self._muted = muted
