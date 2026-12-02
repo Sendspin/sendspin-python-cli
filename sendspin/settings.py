@@ -240,14 +240,7 @@ class ClientSettings(BaseSettings):
             self.use_mpris = data.get("use_mpris", True)
             self.audio_format = data.get("audio_format")
             self.use_hardware_volume = data.get("use_hardware_volume")
-            max_volume = data.get("max_volume")
-            self.max_volume = (
-                max_volume
-                if isinstance(max_volume, int)
-                and not isinstance(max_volume, bool)
-                and 1 <= max_volume <= 100
-                else None
-            )
+            self.max_volume = data.get("max_volume")
             self.unpaired_access = data.get("unpaired_access", True)
             self.hook_set_volume = data.get("hook_set_volume")
             self.hook_start = data.get("hook_start")

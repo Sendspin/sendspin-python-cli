@@ -922,7 +922,11 @@ async def _run_client_mode(args: argparse.Namespace) -> int:
         else:
             args.hardware_volume = is_daemon and (HW_VOLUME_AVAILABLE or ALSA_AVAILABLE)
     if args.max_volume is None:
-        args.max_volume = settings.max_volume or 100
+        args.max_volume = 100 if settings.max_volume is None else settings.max_volume
+        if type(args.max_volume) is not int or not 1 <= args.max_volume <= 100:
+            raise CLIError(
+                "max_volume in the settings file must be a whole number from 1 to 100", 1
+            )
     if args.hook_set_volume is None:
         args.hook_set_volume = settings.hook_set_volume
     if not args.hook_set_volume and args.hardware_volume and not HW_VOLUME_AVAILABLE:
