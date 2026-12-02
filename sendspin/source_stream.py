@@ -36,6 +36,11 @@ _FRAME_MS = 20
 # Input above the threshold this long counts as a signal, below it this long as none.
 _SIGNAL_ATTACK_US = 500_000
 _SIGNAL_RELEASE_US = 5_000_000
+_INPUT_TIMEOUT_S = 5.0
+
+
+class InputStoppedError(RuntimeError):
+    """The input device stopped delivering audio."""
 
 
 @dataclass(slots=True)
@@ -69,6 +74,7 @@ class SourceStreamer:
         self._below_us = 0
         self._last_signal: SignalState | None = None
         self._command_lock = asyncio.Lock()
+        self._start_error: Exception | None = None
 
     async def run(self) -> None:
         """Run the capture loop until cancelled.
@@ -106,15 +112,24 @@ class SourceStreamer:
             # aiosendspin passes on only a start that opens a new stream, also after it ended the
             # last one itself because the server dropped the source role.
             cfg = self._config
-            capture = self._client.create_source_capture(
-                SupportedAudioFormat(
-                    codec=cfg.codec,
-                    sample_rate=cfg.sample_rate,
-                    bit_depth=16,
-                    channels=cfg.channels,
+            try:
+                capture = self._client.create_source_capture(
+                    SupportedAudioFormat(
+                        codec=cfg.codec,
+                        sample_rate=cfg.sample_rate,
+                        bit_depth=16,
+                        channels=cfg.channels,
+                    )
                 )
-            )
-            await capture.start()
+                await capture.start()
+            except RuntimeError as err:
+                logger.warning("Could not start the source stream: %s", err)
+                return
+            except Exception as err:
+                # Raised from the capture loop, since aiosendspin ignores later starts until
+                # the source reconnects.
+                self._start_error = err
+                return
             self._capture = capture
             self._streaming.set()
             logger.info("Source streaming started (%s, %d Hz)", cfg.codec.value, cfg.sample_rate)
@@ -132,6 +147,8 @@ class SourceStreamer:
 
     async def _send_frame(self, pcm: bytes, capture_timestamp_us: int | None = None) -> None:
         """Report the input signal and stream the frame when active."""
+        if self._start_error is not None:
+            raise self._start_error
         self._maybe_report_signal(pcm)
         async with self._command_lock:
             if not self._streaming.is_set() or self._capture is None:
@@ -234,5 +251,10 @@ class SourceStreamer:
                 cfg.channels,
             )
             while True:
-                data, capture_us = await queue.get()
+                try:
+                    data, capture_us = await asyncio.wait_for(queue.get(), _INPUT_TIMEOUT_S)
+                except TimeoutError:
+                    raise InputStoppedError(
+                        f"Input device {device.name} stopped delivering audio"
+                    ) from None
                 await self._send_frame(data, capture_us)

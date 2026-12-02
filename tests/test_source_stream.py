@@ -7,12 +7,14 @@ from collections.abc import Callable
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
+
 from aiosendspin.models.core import ServerCommandPayload
 from aiosendspin.models.source import SourceCommandServerPayload
 from aiosendspin.models.types import AudioCodec, SignalState
 
 from sendspin.audio_devices import InputDevice
-from sendspin.source_stream import SourceStreamConfig, SourceStreamer
+from sendspin.source_stream import InputStoppedError, SourceStreamConfig, SourceStreamer
 
 
 class _FakeCapture:
@@ -56,9 +58,12 @@ class _FakeClient:
 
     def __init__(self) -> None:
         self.capture = _FakeCapture()
+        self.capture_error: Exception | None = None
         self._admitted_connection = _FakeConnection()
 
     def create_source_capture(self, _audio_format: object) -> _FakeCapture:
+        if self.capture_error is not None:
+            raise self.capture_error
         return self.capture
 
     def now_us(self) -> int:
@@ -174,6 +179,42 @@ async def test_line_in_frames_carry_their_capture_time() -> None:
         task.cancel()
 
     assert client.capture.timestamps == [1_000, 21_000]
+
+
+async def test_input_that_stops_delivering_audio_ends_capture() -> None:
+    """A device that stops calling back, as after unplugging it, ends the capture loop."""
+    streamer, _client = _make()
+
+    class _SilentStream:
+        def __init__(self, **_kwargs: object) -> None:
+            pass
+
+        def __enter__(self) -> _SilentStream:
+            return self
+
+        def __exit__(self, *_exc: object) -> None:
+            return None
+
+    with (
+        patch("sounddevice.RawInputStream", _SilentStream),
+        patch(
+            "sendspin.audio_devices.resolve_input_device",
+            return_value=InputDevice(0, "Line In", 2, 48000.0, True),
+        ),
+        patch("sendspin.source_stream._INPUT_TIMEOUT_S", 0.01),
+        pytest.raises(InputStoppedError, match="Line In"),
+    ):
+        await streamer._stream_linein()  # noqa: SLF001
+
+
+async def test_start_the_sdk_rejects_ends_capture() -> None:
+    """A capture format the SDK rejects ends the capture loop instead of leaving it silent."""
+    streamer, client = _make()
+    client.capture_error = ValueError("unsupported format")
+    await streamer._begin_stream()  # noqa: SLF001
+
+    with pytest.raises(ValueError, match="unsupported format"):
+        await streamer._send_frame(b"\x01\x02\x03\x04")  # noqa: SLF001
 
 
 def _loud(ms: int) -> bytes:

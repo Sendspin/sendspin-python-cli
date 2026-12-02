@@ -1082,6 +1082,8 @@ def main() -> int:
 
     # Handle source subcommand
     if args.command == "source":
+        from sendspin.source_stream import InputStoppedError
+
         try:
             return asyncio.run(_run_source_mode(args))
         except KeyboardInterrupt:
@@ -1089,7 +1091,7 @@ def main() -> int:
         except CLIError as e:
             print(f"Error: {e}")
             return e.exit_code
-        except ValueError as e:
+        except (ValueError, InputStoppedError) as e:
             print(f"Error: {e}")
             return 1
         except OSError as e:
