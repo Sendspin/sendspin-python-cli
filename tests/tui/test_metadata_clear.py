@@ -124,3 +124,24 @@ def test_handle_server_state_takes_repeat_and_shuffle_from_controller() -> None:
     assert state.repeat_mode == RepeatMode.ALL
     assert state.shuffle is True
     assert shown == [(RepeatMode.ALL, True)]
+
+
+def test_handle_server_state_clears_on_removed_role() -> None:
+    """A removed controller role must not leave commands or group state behind."""
+    state = AppState(
+        supported_commands={MediaCommand.PLAY},
+        volume=50,
+        muted=True,
+        repeat_mode=RepeatMode.ALL,
+        shuffle=True,
+    )
+    shown: list[tuple[object, ...]] = []
+    app = _app_with(state)
+    app._ui.set_volume = lambda volume, muted: shown.append((volume, muted))
+    app._ui.set_repeat_shuffle = lambda repeat, shuffle: shown.append((repeat, shuffle))
+
+    SendspinApp._handle_server_state(app, None)
+
+    assert state.supported_commands == set()
+    assert (state.volume, state.muted, state.repeat_mode, state.shuffle) == (None,) * 4
+    assert shown == [(None, None), (None, None)]

@@ -927,7 +927,18 @@ class SendspinApp:
         assert self._ui is not None
         state = self._state
         ui = self._ui
-        if payload is None or isinstance(payload.controller, UndefinedField):
+        if payload is None:
+            # The controller role was removed, so drop its commands and group state.
+            state.supported_commands = set()
+            state.volume = None
+            state.muted = None
+            state.repeat_mode = None
+            state.shuffle = None
+            with ui.batch_update():
+                ui.set_volume(None, muted=None)
+                ui.set_repeat_shuffle(None, None)
+            return
+        if isinstance(payload.controller, UndefinedField):
             return
 
         controller = payload.controller
