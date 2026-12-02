@@ -15,10 +15,10 @@ class VolumeController(Protocol):
     reads_device_state: bool
 
     async def set_state(self, volume: int, *, muted: bool) -> None:
-        """Apply a logical volume and mute state."""
+        """Apply an output volume and mute state."""
 
     async def get_state(self) -> tuple[int, bool]:
-        """Read the logical volume and mute state."""
+        """Read the output volume and mute state."""
 
     async def start_monitoring(self, callback: VolumeChangeCallback) -> None:
         """Start reporting externally observed state changes."""

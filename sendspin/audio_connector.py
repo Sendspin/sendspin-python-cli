@@ -327,6 +327,7 @@ class AudioStreamHandler:
         on_format_change: Callable[[str | None, int, int, int], None] | None = None,
         on_volume_change: Callable[[int, bool], None] | None = None,
         volume_controller: VolumeController | None = None,
+        max_volume: int = 100,
     ) -> None:
         """Initialize the audio stream handler.
 
@@ -338,7 +339,9 @@ class AudioStreamHandler:
             on_format_change: Callback for format changes (codec, sample_rate, bit_depth, channels).
             on_volume_change: Callback for volume changes.
             volume_controller: Optional external volume controller backend.
+            max_volume: Output volume (1-100) that logical 100% maps to.
         """
+        self._max_volume = max_volume
         self._audio_device = audio_device
         self._volume = volume
         self._muted = muted
@@ -370,24 +373,34 @@ class AudioStreamHandler:
         """Current logical muted state (what the server/user sees)."""
         return self._muted
 
+    def _to_output_volume(self, logical: int) -> int:
+        """Scale a logical (server-facing) volume to the output volume."""
+        return round(logical * self._max_volume / 100)
+
+    def _to_logical_volume(self, output: int) -> int:
+        """Scale an output volume back to the logical (server-facing) volume."""
+        return min(100, round(output * 100 / self._max_volume))
+
     async def read_initial_volume(self) -> None:
         """Read the effective initial volume state.
 
-        When an external volume backend is active, reads its logical volume/mute
-        state, and applies it in the background when the backend can't read the
-        device. Otherwise the constructor values are used as-is.
+        When an external volume backend is active, reads its output volume/mute
+        state, and applies it in the background, capped at the maximum volume,
+        when the backend can't read the device or the output is above the
+        maximum. Otherwise the constructor values are used as-is.
         """
         if self._volume_controller is None:
             return
 
-        self._volume, self._muted = await self._volume_controller.get_state()
-        if not self._volume_controller.reads_device_state:
+        output_volume, self._muted = await self._volume_controller.get_state()
+        self._volume = self._to_logical_volume(output_volume)
+        if not self._volume_controller.reads_device_state or output_volume > self._max_volume:
             self.set_volume(self._volume, muted=self._muted)
 
     async def start_volume_monitor(self) -> None:
         """Start external volume monitoring if applicable."""
         if self._volume_controller is not None:
-            await self._volume_controller.start_monitoring(self._publish_volume_state)
+            await self._volume_controller.start_monitoring(self._on_external_volume_change)
 
     @property
     def uses_external_volume_controller(self) -> bool:
@@ -412,7 +425,7 @@ class AudioStreamHandler:
             return
 
         if self._audio_worker is not None:
-            self._audio_worker.set_volume(volume, muted=muted)
+            self._audio_worker.set_volume(self._to_output_volume(volume), muted=muted)
 
         self._publish_volume_state(volume, muted)
 
@@ -423,11 +436,20 @@ class AudioStreamHandler:
             volume, muted = self._pending_external_volume
             self._pending_external_volume = None
             try:
-                await self._volume_controller.set_state(volume, muted=muted)
+                await self._volume_controller.set_state(self._to_output_volume(volume), muted=muted)
             except Exception:
                 logger.exception("Failed to set external volume to %d", volume)
                 continue
             self._publish_volume_state(volume, muted)
+
+    def _on_external_volume_change(self, output_volume: int, muted: bool) -> None:
+        """Handle an externally observed output volume change."""
+        # Keep the current volume when the output matches it, since scaling back may round off.
+        if output_volume == self._to_output_volume(self._volume):
+            volume = self._volume
+        else:
+            volume = self._to_logical_volume(output_volume)
+        self._publish_volume_state(volume, muted)
 
     def _publish_volume_state(self, volume: int, muted: bool) -> None:
         """Store and broadcast a new logical volume state if it changed."""
@@ -477,7 +499,7 @@ class AudioStreamHandler:
             self._audio_worker = _AudioSyncWorker(
                 audio_device=self._audio_device,
                 use_software_volume=not self.uses_external_volume_controller,
-                volume=self._volume,
+                volume=self._to_output_volume(self._volume),
                 muted=self._muted,
             )
 
