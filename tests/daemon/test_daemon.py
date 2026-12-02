@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -225,3 +226,46 @@ def test_create_client_advertises_preferred_format(
     daemon._create_client()
 
     assert created["player_support"].supported_formats == expected
+
+
+class _ScriptedClient:
+    """Client whose connections each last the next uptime, then stops the loop."""
+
+    def __init__(self, uptimes: list[float], clock: list[float]) -> None:
+        self._uptimes = uptimes
+        self._clock = clock
+
+    async def connect(self, _url: str) -> None:
+        if not self._uptimes:
+            raise asyncio.CancelledError
+
+    def add_disconnect_listener(self, callback: Callable[[], None]) -> Callable[[], None]:
+        self._clock[0] += self._uptimes.pop(0)
+        asyncio.get_running_loop().call_soon(callback)
+        return lambda: None
+
+
+def test_reconnect_backs_off_only_after_short_connections(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    daemon = _make_daemon(tmp_path, settings_volume=25, settings_muted=False)
+    daemon._audio_handler = _FakeAudioHandler(volume=25, muted=False)
+    clock = [0.0]
+    daemon._client = _ScriptedClient([0.0, 0.0, 60.0, 0.0], clock)
+    monkeypatch.setattr("sendspin.daemon.daemon.time", SimpleNamespace(monotonic=lambda: clock[0]))
+
+    async def slow_cleanup() -> None:
+        clock[0] += 15.0
+
+    monkeypatch.setattr(daemon, "_handle_disconnect", slow_cleanup)
+    sleeps: list[float] = []
+
+    async def fake_sleep(delay: float) -> None:
+        sleeps.append(delay)
+
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(daemon._connection_loop("ws://server/sendspin"))
+
+    assert sleeps == [1.0, 2.0, 1.0]
