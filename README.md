@@ -123,6 +123,7 @@ Settings are stored in `~/.config/sendspin/`:
   "name": "Living Room",
   "audio_device": "2",
   "audio_format": "flac:48000:24:2",
+  "force_audio_format": false,
   "log_level": "INFO",
   "listen_port": 8927,
   "use_mpris": true,
@@ -158,6 +159,7 @@ Settings are stored in `~/.config/sendspin/`:
 | `name` | string | All | Friendly name for client or server (`--name`) |
 | `audio_device` | string | TUI/daemon | Audio device index, name prefix, or ALSA device name (`--audio-device`) |
 | `audio_format` | string | TUI/daemon | Preferred audio format (`--audio-format`, e.g., `flac:48000:24:2`) |
+| `force_audio_format` | boolean | TUI/daemon | Advertise only `audio_format` as supported (`--force-audio-format`, default: false). Requires `audio_format` |
 | `log_level` | string | All | Logging level: DEBUG, INFO, WARNING, ERROR, CRITICAL |
 | `listen_port` | integer | daemon/serve | Listen port (`--port`, default: 8927) |
 | `use_mpris` | boolean | TUI/daemon | Enable MPRIS integration (default: true) |
@@ -297,6 +299,18 @@ The format string uses the pattern `codec:sample_rate:bit_depth:channels`:
 
 The specified format is validated against the audio device on startup. If the device doesn't support it, the player will exit with an error.
 
+#### Forcing the audio format
+
+`--force-audio-format` advertises only the format from `--audio-format` (or the saved `audio_format` setting) instead of just preferring it, so the server cannot pick anything else. It requires an audio format from the CLI or settings. It can also be saved as `"force_audio_format": true`.
+
+```bash
+# TUI
+sendspin --audio-format flac:48000:24:2 --force-audio-format
+
+# Daemon
+sendspin daemon --audio-format flac:48000:24:2 --force-audio-format
+```
+
 ### System Volume Control
 
 On Linux with PulseAudio/PipeWire, Sendspin can control your system output volume directly. Volume adjustments (keyboard shortcuts, server commands) change the system volume. The current system volume is read on startup — the `player_volume` and `player_muted` settings are only used when hardware volume is disabled.
@@ -317,7 +331,7 @@ sendspin daemon --hook-set-volume /usr/local/bin/set-avr-volume
 
 The script receives the effective output volume as its last argument in the range `0-100`. When the player is muted, Sendspin calls the script with `0` and keeps the last `player_volume` persisted separately so unmuting restores the previous level.
 
-Because Sendspin cannot read back external device state from the hook, startup volume comes from the persisted `player_volume` and `player_muted` settings. Those settings are updated whenever Sendspin successfully applies a new volume through the hook. When `hook_set_volume` is configured, it takes precedence over PulseAudio/PipeWire hardware volume control.
+Because Sendspin cannot read back external device state from the hook, startup volume comes from the persisted `player_volume` and `player_muted` settings, and Sendspin runs the hook once at startup to set the device to them. If that call fails, for example because the device is still off, Sendspin logs the error and keeps running. Those settings are updated whenever Sendspin successfully applies a new volume through the hook. When `hook_set_volume` is configured, it takes precedence over PulseAudio/PipeWire hardware volume control.
 
 ### Adjusting Playback Delay
 

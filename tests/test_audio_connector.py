@@ -110,6 +110,8 @@ class _FakeClient:
 
 
 class _FakeHookController:
+    reads_device_state = False
+
     def __init__(self, settings: ClientSettings) -> None:
         self.settings = settings
         self.calls: list[tuple[int, bool]] = []
@@ -260,7 +262,7 @@ def test_external_volume_controller_updates_logical_volume(tmp_path) -> None:
         handler.set_volume(41, muted=False)
         await asyncio.sleep(0)
 
-        assert controller.calls == [(41, False)]
+        assert controller.calls == [(22, True), (41, False)]
         assert handler.volume == 41
         assert handler.muted is False
         assert changes == [(41, False)]
@@ -269,6 +271,8 @@ def test_external_volume_controller_updates_logical_volume(tmp_path) -> None:
 
 
 class _ScaledController:
+    reads_device_state = True
+
     def __init__(self, volume: int = 0, muted: bool = False) -> None:
         self.state = (volume, muted)
         self.calls: list[tuple[int, bool]] = []
@@ -377,6 +381,7 @@ def test_max_volume_boundary_values() -> None:
             audio_device=_device(), max_volume=60, volume_controller=controller
         )
         await handler.read_initial_volume()
+        await asyncio.sleep(0)
         assert controller.calls == [(60, False)]
         assert handler.volume == 100
 
@@ -388,17 +393,22 @@ def test_max_volume_boundary_values() -> None:
     asyncio.run(exercise())
 
 
-def test_failed_startup_clamp_keeps_starting() -> None:
-    class _FailingController(_ScaledController):
-        async def set_state(self, volume: int, *, muted: bool) -> None:
-            raise RuntimeError("receiver is off")
+def test_startup_does_not_write_controller_that_reads_device_state(tmp_path) -> None:
+    class _DeviceController(_FakeHookController):
+        reads_device_state = True
 
     async def exercise() -> None:
+        settings = ClientSettings(_settings_file=tmp_path / "settings.json", player_volume=22)
+        controller = _DeviceController(settings)
         handler = AudioStreamHandler(
-            audio_device=_device(), max_volume=60, volume_controller=_FailingController(volume=90)
+            audio_device=SimpleNamespace(index=0, name="Fake Device"),
+            volume_controller=controller,
         )
+
         await handler.read_initial_volume()
-        assert handler.volume == 100
+        await asyncio.sleep(0)
+
+        assert controller.calls == []
 
     asyncio.run(exercise())
 

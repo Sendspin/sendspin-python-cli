@@ -11,6 +11,9 @@ VolumeChangeCallback = Callable[[int, bool], None]
 class VolumeController(Protocol):
     """Contract implemented by external volume controller backends."""
 
+    # False when get_state returns saved settings instead of reading the device.
+    reads_device_state: bool
+
     async def set_state(self, volume: int, *, muted: bool) -> None:
         """Apply an output volume and mute state."""
 
