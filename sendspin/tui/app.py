@@ -7,6 +7,7 @@ import contextlib
 import logging
 import signal
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -73,7 +74,7 @@ from sendspin.tui.visualizer import (
     SPECTRUM_SCALE,
     PeakEvent,
 )
-from sendspin.utils import create_task, get_device_info
+from sendspin.utils import STABLE_CONNECTION_S, create_task, get_device_info
 from sendspin.visualizer_connector import BeatHandler, PeakHandler, VisualizerHandler
 
 logger = logging.getLogger(__name__)
@@ -178,15 +179,18 @@ class ConnectionManager:
         self._max_backoff = max_backoff
         self._last_attempted_url = ""
         self._pending_server: DiscoveredServer | None = None  # URL set by user for server switch
+        self._switch_requested = asyncio.Event()
 
     def set_pending_server(self, server: DiscoveredServer) -> None:
         """Set a pending server for server switch."""
         self._pending_server = server
+        self._switch_requested.set()
 
     def consume_pending_server(self) -> DiscoveredServer | None:
         """Get and clear the pending server if set."""
         server = self._pending_server
         self._pending_server = None
+        self._switch_requested.clear()
         return server
 
     def set_last_attempted_url(self, url: str) -> None:
@@ -227,6 +231,21 @@ class ConnectionManager:
         """Sleep for error backoff duration."""
         ui.add_event(f"Connection error, retrying in {self._error_backoff:.0f}s...")
         await asyncio.sleep(self._error_backoff)
+
+    async def handle_short_connection(self, ui: SendspinUI, uptime: float) -> None:
+        """Wait out the error backoff after a short connection, unless a server switch is pending."""
+        if self._pending_server is not None:
+            return
+        logger.warning(
+            "Connection closed %.1fs after connecting, retrying in %.0fs. "
+            "Another player with the same client id may be connected.",
+            uptime,
+            self._error_backoff,
+        )
+        ui.set_disconnected(f"Connection closed, retrying in {self._error_backoff:.0f}s...")
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(self._switch_requested.wait(), self._error_backoff)
+        self.increase_backoff()
 
     async def discover_server(self) -> DiscoveredServer:
         """Wait for server to reappear on the network."""
@@ -721,9 +740,9 @@ class SendspinApp:
                         continue
                     ui.add_event(f"Connected to {url}")
                     ui.set_connected(url)
-                    manager.reset_backoff()
                     manager.set_last_attempted_url(url)
                     self._settings.update(last_server_url=url)
+                connected_at = time.monotonic()
 
                 # Wait for disconnect
                 disconnect_event: asyncio.Event = asyncio.Event()
@@ -731,9 +750,15 @@ class SendspinApp:
                 unsubscribe = self._client.add_disconnect_listener(disconnect_event.set)
                 await disconnect_event.wait()
                 unsubscribe()
+                uptime = time.monotonic() - connected_at
 
                 # Connection dropped
                 await self._handle_disconnect("Connection lost")
+
+                if uptime < STABLE_CONNECTION_S:
+                    await manager.handle_short_connection(ui, uptime)
+                else:
+                    manager.reset_backoff()
 
                 # Check for pending URL from server selection first
                 pending_server = manager.consume_pending_server()
