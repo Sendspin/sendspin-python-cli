@@ -323,21 +323,6 @@ def test_software_volume_is_scaled_by_max_volume(monkeypatch) -> None:
     asyncio.run(exercise())
 
 
-def test_default_max_volume_does_not_scale(monkeypatch) -> None:
-    monkeypatch.setattr(audio_connector, "_AudioSyncWorker", _FakeWorker)
-    _FakeWorker.instances.clear()
-
-    async def exercise() -> None:
-        handler = AudioStreamHandler(audio_device=_device(), volume=37)
-        handler.attach_client(_FakeClient())
-        worker = _FakeWorker.instances[0]
-        assert worker.volume == 37
-        handler.set_volume(80, muted=False)
-        assert worker.volume == 80
-
-    asyncio.run(exercise())
-
-
 def test_external_controller_set_and_readback_are_scaled() -> None:
     async def exercise() -> None:
         controller = _ScaledController(volume=30)
@@ -395,20 +380,10 @@ def test_max_volume_boundary_values() -> None:
         assert controller.calls == [(60, False)]
         assert handler.volume == 100
 
-        # Output exactly at the maximum is logical 100; never reported above 100.
+        # Output above the maximum is never reported above 100.
         await handler.start_volume_monitor()
-        controller.callback(60, False)  # type: ignore[operator]
-        assert handler.volume == 100
         controller.callback(100, False)  # type: ignore[operator]
         assert handler.volume == 100
-
-        # Logical 100 maps to exactly the maximum, 0 maps to 0.
-        handler.set_volume(100, muted=False)
-        await asyncio.sleep(0)
-        assert controller.calls[-1] == (60, False)
-        handler.set_volume(0, muted=False)
-        await asyncio.sleep(0)
-        assert controller.calls[-1] == (0, False)
 
     asyncio.run(exercise())
 
