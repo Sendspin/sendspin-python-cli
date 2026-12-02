@@ -100,8 +100,8 @@ class ClientConnections:
             client_name=client_name,
             host=host,
         )
-        await listener.start()
         try:
+            await listener.start()
             # Keep running until cancelled
             while True:
                 await asyncio.sleep(3600)
