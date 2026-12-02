@@ -102,10 +102,12 @@ class _ServiceDiscoveryListener:
             return
         host = addresses[0]
         url = _build_service_url(host, info.port, info.properties)
+        name_raw = info.properties.get(b"name")
+        friendly_name = name_raw.decode("utf-8", "ignore") if isinstance(name_raw, bytes) else ""
 
         # Track this server
         self._servers[name] = DiscoveredServer(
-            name=name.removesuffix(f".{SERVER_SERVICE_TYPE}"),
+            name=friendly_name or name.removesuffix(f".{SERVER_SERVICE_TYPE}"),
             url=url,
             host=host,
             port=info.port,

@@ -85,9 +85,22 @@ uv tool upgrade sendspin
 sudo systemctl restart sendspin
 ```
 
+The installer may create a dedicated `sendspin` service account. In that case, the package is installed in that user's `uv` environment, not in your own shell. Upgrade the package as that user instead:
+
+```bash
+sudo -u sendspin bash -l -c "uv tool upgrade sendspin"
+sudo systemctl restart sendspin
+```
+
 Your client name, audio device selection, and other settings in `~/.config/sendspin/settings-daemon.json` are preserved during the update.
 
 > **Note:** You do **not** need to uninstall and reinstall when updating. Your configuration (client name, audio device, delay settings) is stored separately and will be preserved.
+
+**Service installed before 2026-01-20:** these units mark the home folder read-only (`ProtectHome=read-only`), so newer versions can't save their client identity and exit with a "read-only" error. Rerun the [install script](#install-as-daemon-systemd-linux) to update the unit, or remove the `ProtectHome=read-only` line from `/etc/systemd/system/sendspin.service` and run:
+
+```bash
+sudo systemctl daemon-reload && sudo systemctl restart sendspin
+```
 
 ## Configuration Options
 
@@ -105,16 +118,16 @@ Settings are stored in `~/.config/sendspin/`:
 {
   "player_volume": 50,
   "player_muted": false,
-  "static_delay_ms": 0,
+  "output_delay_ms": 0,
   "last_server_url": "ws://192.168.1.100:8927/sendspin",
   "name": "Living Room",
-  "client_id": "sendspin-living-room",
   "audio_device": "2",
   "audio_format": "flac:48000:24:2",
   "log_level": "INFO",
   "listen_port": 8927,
   "use_mpris": true,
   "use_hardware_volume": true,
+  "unpaired_access": true,
   "hook_set_volume": "/usr/local/bin/set-avr-volume",
   "manufacturer": "Acme Corp",
   "product_name": "Living Room Speaker",
@@ -139,16 +152,16 @@ Settings are stored in `~/.config/sendspin/`:
 |---------|------|------|-------------|
 | `player_volume` | integer (0-100) | TUI/daemon | Player output volume percentage |
 | `player_muted` | boolean | TUI/daemon | Whether the player is muted |
-| `static_delay_ms` | float | TUI/daemon | Extra playback delay in milliseconds |
+| `output_delay_ms` | float | TUI/daemon | Extra playback delay in milliseconds (`--output-delay-ms`). Older settings files that use `static_delay_ms` are migrated automatically |
 | `last_server_url` | string | TUI/daemon | Server URL (used as default for `--url`) |
 | `name` | string | All | Friendly name for client or server (`--name`) |
-| `client_id` | string | TUI/daemon | Unique client identifier (`--id`) |
 | `audio_device` | string | TUI/daemon | Audio device index, name prefix, or ALSA device name (`--audio-device`) |
 | `audio_format` | string | TUI/daemon | Preferred audio format (`--audio-format`, e.g., `flac:48000:24:2`) |
 | `log_level` | string | All | Logging level: DEBUG, INFO, WARNING, ERROR, CRITICAL |
 | `listen_port` | integer | daemon/serve | Listen port (`--port`, default: 8927) |
 | `use_mpris` | boolean | TUI/daemon | Enable MPRIS integration (default: true) |
 | `use_hardware_volume` | boolean | TUI/daemon | Control hardware/system output volume instead of software volume (`--hardware-volume true/false`). Default: on for daemon (if available), off for TUI |
+| `unpaired_access` | boolean | TUI/daemon | Allow servers to play on this client without pairing (`--unpaired-access true/false`, default: true). See [Pairing](#pairing) |
 | `hook_set_volume` | string | TUI/daemon | Script to run for external volume control (`--hook-set-volume`). Receives the effective volume 0-100 as the last argument |
 | `hook_start` | string | TUI/daemon | Command to run when audio stream starts |
 | `hook_stop` | string | TUI/daemon | Command to run when audio stream stops |
@@ -170,21 +183,60 @@ By default, the player automatically discovers Sendspin servers on your local ne
 sendspin --url ws://192.168.1.100:8080/sendspin
 ```
 
+The player follows the Sendspin 1.0 spec, so it needs a server built on it, such as
+Music Assistant 2.10.7 or newer (or another server on aiosendspin 10). Older servers refuse
+the connection.
+
 **List available servers on the network:**
 ```bash
 sendspin servers list
 ```
 
+### Pairing
+
+Sendspin connections are end-to-end encrypted. The first time a client connects to a
+server that requires pairing, the server picks a pairing method and the client displays
+a short pairing code — enter it on the server to approve the client. Once paired, the client's
+credentials are persisted (see `--settings-dir` below), so subsequent connections to the
+same server don't require pairing again.
+
+- **TUI**: the pairing code appears in a "Pairing Required" panel that takes over the screen until
+  pairing completes.
+- **Daemon**: the pairing code is only logged (`Pairing required: enter pairing code ...`) — there's no other
+  surface for it. You need to be watching the daemon's output at the moment it first
+  connects to a new server. Under systemd, that means `journalctl -u sendspin -f`. For a
+  headless install with unpaired access turned off, plan to watch the log during first setup
+  for each new server.
+
+If a pairing attempt fails (e.g. a mismatched pairing code), the client logs the reason and you
+can retry by reconnecting.
+
+Unpaired access is on by default, so servers can play on this client without a pairing code once
+the server approves it (Music Assistant does this automatically). Unpaired connections are
+still encrypted, but another device on the network could impersonate either side. To
+require pairing, use `--unpaired-access false` (or `"unpaired_access": false` in the
+settings file).
+
+**Upgrading from a version before pairing support:** this client's protocol identity
+(`client_id`) used to be a stable, often user-chosen string; it's now derived from a
+generated cryptographic identity instead, so upgrading a previously-configured install
+makes it look like a brand-new device to any server it talks to. You'll likely need to
+re-add it to zones/groups (and re-pair, if the server requires it) after the first
+upgrade. The client logs a one-time warning when this happens.
+
 ### Client Identification
 
-If you want to run multiple players on the **same computer**, you can specify unique identifiers:
+Each client's cryptographic identity (used for encryption and pairing) and settings are
+stored per `--settings-dir` (default: `~/.config/sendspin`). If you want to run multiple
+players on the **same computer** as distinct clients — each with its own identity,
+pairing records, and settings — give each one a separate settings directory:
 
 ```bash
-sendspin --id my-client-1 --name "Kitchen"
-sendspin --id my-client-2 --name "Bedroom"
+sendspin --settings-dir ~/.config/sendspin-kitchen --name "Kitchen"
+sendspin --settings-dir ~/.config/sendspin-bedroom --name "Bedroom"
 ```
 
-- `--id`: A unique identifier for this client (optional; defaults to `sendspin-<hostname>`, useful for running multiple instances on one computer)
+- `--settings-dir`: Directory for this client's settings, identity, and pairing records (optional; defaults to `~/.config/sendspin`)
 - `--name`: A friendly name displayed on the server (optional; defaults to hostname)
 
 ### Audio Output Device Selection
@@ -269,8 +321,10 @@ Because Sendspin cannot read back external device state from the hook, startup v
 The player supports adjusting playback delay to compensate for audio hardware latency or achieve better synchronization across devices.
 
 ```bash
-sendspin --static-delay-ms 50
+sendspin --output-delay-ms 50
 ```
+
+`--static-delay-ms` still works as a deprecated alias for `--output-delay-ms`.
 
 > **Note:** A delay of 0ms works well in most cases. If audio is playing slightly too late, a small positive delay (e.g., 50ms) can help compensate for audio hardware latency. On compatible servers, delay can be configured remotely per player, so you shouldn't need to set this locally.
 
@@ -373,7 +427,6 @@ The TUI includes a real-time audio visualizer driven by the `visualizer@v1` role
 - **Spectrum bars** — frequency magnitude across the range, tinted by overall loudness (and by the album-artwork palette when the server provides one).
 - **Beats timeline** — a `beats (NNN BPM):` strip with the estimated tempo; downbeats render differently from regular beats.
 - **Peaks timeline** — a `peaks:` strip of energy onsets (transients like drum hits), independent of the beat grid, with glyph height scaled by onset strength.
-- **Pitch** — the perceived musical note (e.g. `A4`) with an arrow pointing at its position on the spectrum, shown whenever a pitch is detected.
 - **Dominant frequency** — an `f_peak:` readout with an arrow marking the loudest frequency on the spectrum.
 
 Lower rows are dropped first on short terminals, keeping the spectrum visible.
@@ -389,6 +442,19 @@ sendspin --log-level DEBUG
 ```
 
 This provides detailed information about time synchronization. The output can be helpful when reporting issues.
+
+**"PortAudio can't connect to a PulseAudio server"**
+
+Some PortAudio builds, like `libportaudio2` on Ubuntu 26.04 and 26.10, fail to start without a PulseAudio server such as `pipewire-pulse`, even when Sendspin plays through ALSA. Ubuntu 27.04 ships a fixed package. Until then, install one and run Sendspin as the user whose session runs it, not with `sudo`:
+
+```bash
+sudo apt-get install pipewire-pulse
+systemctl --user start pipewire-pulse.socket
+```
+
+Run the second command as the user that runs Sendspin, or log in again instead.
+
+The [systemd installer](#install-as-daemon-systemd-linux) offers to install `pipewire-pulse` on apt-based systems that need it, and enables lingering for the daemon user, so the sound server starts at boot without a login.
 
 ### Network Interface Binding
 
@@ -451,6 +517,12 @@ sendspin serve https://retro.dancewave.online/retrodance.mp3
 uvx sendspin serve /path/to/media.mp3
 # Connect to specific clients
 sendspin serve --demo --client ws://192.168.1.50:8927/sendspin --client ws://192.168.1.51:8927/sendspin
+```
+
+By default, only players that support encryption can connect. Add `--allow-unencrypted` to also accept older players from before the Sendspin 1.0 release candidate:
+
+```bash
+sendspin serve --demo --allow-unencrypted
 ```
 
 ### Multi-Worker Mode

@@ -18,6 +18,7 @@ from aiosendspin.models.types import PlaybackStateType, RepeatMode, UndefinedFie
 from aiosendspin.models.visualizer import BeatTiming
 from rich.console import Console, ConsoleOptions, RenderResult
 from rich.live import Live
+from rich.measure import Measurement
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
@@ -52,8 +53,8 @@ class _RefreshableLayout:
 # Duration in seconds to highlight a pressed shortcut
 SHORTCUT_HIGHLIGHT_DURATION = 0.15
 REFRESH_COALESCE_DELAY = 1 / 30
-PLAYBACK_REFRESH_INTERVAL = 0.25
-HIGHLIGHT_REFRESH_INTERVAL = 0.05
+PLAYBACK_REFRESH_INTERVAL = 1 / 4
+HIGHLIGHT_REFRESH_INTERVAL = 1 / 20
 VISUALIZER_REFRESH_INTERVAL = 1 / 60
 RESIZE_POLL_INTERVAL = 0.25
 
@@ -70,6 +71,17 @@ class ColorMode(Enum):
         if value == cls.LIGHT.value:
             return cls.LIGHT
         return cls.DARK
+
+
+class CachingPanel(Panel):
+    """Panel that reuses its measurement while the available width stays the same."""
+
+    _measurement: tuple[int, Measurement] | None = None
+
+    def __rich_measure__(self, console: Console, options: ConsoleOptions) -> Measurement:
+        if self._measurement is None or self._measurement[0] != options.max_width:
+            self._measurement = (options.max_width, super().__rich_measure__(console, options))
+        return self._measurement[1]
 
 
 # `dim` deliberately omitted: terminals render it ~50% grey, which fails the
@@ -101,7 +113,7 @@ class UIState:
     album: str | None = None
     track_progress_ms: int | None = None
     track_duration_ms: int | None = None
-    progress_updated_at: float = 0.0  # time.monotonic() when progress was updated
+    track_position_ms: Callable[[], int | None] | None = None
 
     # Volume
     volume: int | None = None
@@ -122,6 +134,8 @@ class UIState:
     # Repeat / Shuffle
     repeat_mode: RepeatMode | None = None
     shuffle: bool | None = None
+
+    panel_height: int | None = None
 
     # Visualizer
     visualizer_enabled: bool = False
@@ -153,6 +167,10 @@ class UIState:
     # Shortcut highlight
     highlighted_shortcut: str | None = None
     highlight_time: float = 0.0
+
+    # Pairing: the derived dynamic pairing code, shown while a pairing exchange is in
+    # progress. None when not pairing.
+    pairing_code: str | None = None
 
 
 class SendspinUI:
@@ -224,8 +242,7 @@ class SendspinUI:
         """Check if the progress panel needs periodic refreshes."""
         return (
             self._state.playback_state == PlaybackStateType.PLAYING
-            and self._state.progress_updated_at > 0
-            and (self._state.track_duration_ms or 0) > 0
+            and self._state.track_progress_ms is not None
         )
 
     def _needs_visualizer_refresh(self) -> bool:
@@ -263,6 +280,8 @@ class SendspinUI:
         current_size = (size.width, size.height)
         changed = self._last_console_size is not None and current_size != self._last_console_size
         self._last_console_size = current_size
+        if changed:
+            self._state.panel_height = None
         return changed
 
     async def _refresh_loop(self) -> None:
@@ -302,6 +321,7 @@ class SendspinUI:
             return entry[1]
         panel = builder()
         self._panel_cache[name] = (key, panel)
+        self._state.panel_height = None
         return panel
 
     def highlight_shortcut(self, shortcut: str) -> None:
@@ -506,27 +526,25 @@ class SendspinUI:
         title: str,
         default_border: str,
         expand: bool = False,
-    ) -> Panel:
+    ) -> CachingPanel:
         """Build a Panel tinted with the current artwork palette when active."""
         border = self._palette_border_style() or default_border
         style = self._palette_panel_style()
         if style is None:
-            return Panel(content, title=title, border_style=border, expand=expand)
-        return Panel(content, title=title, border_style=border, style=style, expand=expand)
+            return CachingPanel(content, title=title, border_style=border, expand=expand)
+        return CachingPanel(content, title=title, border_style=border, style=style, expand=expand)
+
+    def _current_progress_ms(self) -> int:
+        """Track position to draw, holding the last known one while the source has none."""
+        position_ms = self._state.track_position_ms() if self._state.track_position_ms else None
+        if position_ms is not None:
+            self._state.track_progress_ms = position_ms
+        return self._state.track_progress_ms or 0
 
     def _build_progress_bar(self, *, expand: bool = False) -> Panel:
         """Build the progress bar panel."""
-        progress_ms = self._state.track_progress_ms or 0
+        progress_ms = self._current_progress_ms()
         duration_ms = self._state.track_duration_ms or 0
-
-        # Interpolate progress if playing
-        if (
-            self._state.playback_state == PlaybackStateType.PLAYING
-            and self._state.progress_updated_at > 0
-            and duration_ms > 0
-        ):
-            elapsed_ms = (time.monotonic() - self._state.progress_updated_at) * 1000
-            progress_ms += int(elapsed_ms)
 
         if duration_ms > 0:
             progress_ms = max(0, min(progress_ms, duration_ms))
@@ -534,25 +552,26 @@ class SendspinUI:
         percentage = progress_ms / duration_ms * 100 if duration_ms > 0 else 0
 
         # Time text (fixed width)
-        time_str = f"{self._format_time(progress_ms)} / {self._format_time(duration_ms)}"
-
-        # Calculate bar width: terminal - panel borders (4) - time text - spacing
-        bar_width = max(10, self._console.width - 4 - len(time_str) - 5)
-        filled = int(bar_width * percentage / 100)
-        empty = bar_width - filled
+        time_str = f"{self._format_time(progress_ms)} / {self._format_time(duration_ms or None)}"
 
         bar = Text()
-        bar.append("[", style=self._themed("dim"))
-        bar.append("=" * filled, style=self._themed("green bold"))
-        if filled < bar_width:
-            bar.append(">", style=self._themed("green bold"))
-            bar.append("-" * max(0, empty - 1), style=self._themed("dim"))
-        bar.append("] ", style=self._themed("dim"))
+        if duration_ms > 0:
+            # Calculate bar width: terminal - panel borders (4) - time text - spacing
+            bar_width = max(10, self._console.width - 4 - len(time_str) - 5)
+            filled = int(bar_width * percentage / 100)
+            empty = bar_width - filled
+
+            bar.append("[", style=self._themed("dim"))
+            bar.append("=" * filled, style=self._themed("green bold"))
+            if filled < bar_width:
+                bar.append(">", style=self._themed("green bold"))
+                bar.append("-" * max(0, empty - 1), style=self._themed("dim"))
+            bar.append("] ", style=self._themed("dim"))
 
         time_text_styled = Text()
         time_text_styled.append(self._format_time(progress_ms), style=self._themed("cyan"))
         time_text_styled.append(" / ", style=self._themed("dim"))
-        time_text_styled.append(self._format_time(duration_ms), style=self._themed("cyan"))
+        time_text_styled.append(self._format_time(duration_ms or None), style=self._themed("cyan"))
 
         # Use grid to keep bar and time on same line
         content = Table.grid(expand=True, padding=0)
@@ -682,6 +701,25 @@ class SendspinUI:
         content.add_row(shortcuts)
 
         return self._make_panel(content, title="Select Server", default_border="cyan")
+
+    def _build_pairing_panel(self) -> Panel:
+        """Build the pairing panel: the derived dynamic pairing code."""
+        content = Table.grid()
+        content.add_column(justify="center")
+
+        content.add_row(Text("Pairing with server", style=self._themed("bold")))
+        content.add_row("")
+
+        if self._state.pairing_code:
+            code = Text(self._state.pairing_code, style=self._themed("bold cyan"))
+            content.add_row(code)
+            content.add_row("")
+
+        content.add_row(
+            Text("Approve this client on the server to finish pairing.", style=self._themed("dim"))
+        )
+
+        return self._make_panel(content, title="Pairing Required", default_border="cyan")
 
     def _build_playback_panel(self, *, expand: bool = False, min_info_rows: int = 0) -> Panel:
         """Build the playback panel with repeat/shuffle status."""
@@ -814,7 +852,7 @@ class SendspinUI:
         """Build the visualizer as raw Text rows, totaling `height`.
 
         Stacks the peak and beat strips above the spectrum and the f_peak
-        arrow, pitch arrow, and footer below it, dropping lowest-priority
+        arrow and footer below it, dropping lowest-priority
         rows first on short terminals. The spectrum fills the rest.
         """
         state = self._state.visualizer_state
@@ -852,23 +890,16 @@ class SendspinUI:
         # Same background the spectrum paints, so the strips/cursor/footer match.
         row_bg = f"on {bg_color}" if bg_color else ""
 
-        # Frequency-domain cursors: arrows onto the spectrum's freq axis plus a
-        # footer naming each value. pitch uses the on-color, f_peak white/black —
-        # both guaranteed against the background, and distinct from each other.
-        f_peak_marker, pitch_marker, footer_parts, f_peak_col = self._build_freq_cursors(
-            bar_width, on_color, text_color
-        )
+        # Frequency-domain cursor: an arrow onto the spectrum's freq axis plus a
+        # footer naming the value, in white/black (guaranteed vs the background).
+        f_peak_marker, footer_parts, f_peak_col = self._build_freq_cursors(bar_width, text_color)
         vtypes = self._state.visualizer_types
         clock = self._state.server_now_us
 
         # Row budget, highest keep-priority first: peaks, beats (above the
-        # spectrum), then the f_peak arrow, pitch arrow, and footer (below it).
-        # Strips and f_peak need their type negotiated. A negotiated pitch keeps
-        # its row reserved so the arrow appearing/vanishing with confidence
-        # doesn't shift the layout; an unnegotiated pitch still shows on data.
-        # On short terminals the lowest-priority rows drop first, spectrum >=1.
-        has_pitch = self._state.visualizer_state.has_pitch
-        show_pitch_row = "pitch" in vtypes or has_pitch
+        # spectrum), then the f_peak arrow and footer (below it). Each row needs
+        # its type negotiated. On short terminals the lowest-priority rows drop
+        # first, spectrum >=1.
         candidates: list[str] = []
         if clock is not None and "peak" in vtypes:
             candidates.append("peak")
@@ -876,15 +907,11 @@ class SendspinUI:
             candidates.append("beat")
         if "f_peak" in vtypes:
             candidates.append("f_peak")
-        if show_pitch_row:
-            candidates.append("pitch")
-        if "f_peak" in vtypes or show_pitch_row:
             candidates.append("footer")
         visible = candidates[: max(0, height - 1)]
         show_peaks = "peak" in visible
         show_beats = "beat" in visible
         show_f_peak = "f_peak" in visible
-        show_pitch = "pitch" in visible
         show_footer = "footer" in visible
         spectrum_height = max(1, height - len(visible))
 
@@ -952,9 +979,6 @@ class SendspinUI:
         if show_f_peak:
             markers = [f_peak_marker] if f_peak_marker is not None else []
             rows.append(self._pad_bg(render_freq_cursor_row(bar_width, markers), bar_width, row_bg))
-        if show_pitch:
-            markers = [pitch_marker] if pitch_marker is not None else []
-            rows.append(self._pad_bg(render_freq_cursor_row(bar_width, markers), bar_width, row_bg))
         if show_footer:
             footer = Text()
             for i, (text, color) in enumerate(footer_parts):
@@ -976,26 +1000,23 @@ class SendspinUI:
     def _build_freq_cursors(
         self,
         width: int,
-        pitch_color: str,
         f_peak_color: str,
     ) -> tuple[
-        tuple[int, str, str] | None,
         tuple[int, str, str] | None,
         list[tuple[str, str]],
         int | None,
     ]:
-        """Build frequency-cursor markers and footer labels for tonal readouts.
+        """Build the frequency-cursor marker and footer label for the f_peak readout.
 
-        Returns ``(f_peak_marker, pitch_marker, footer_parts, f_peak_column)``
-        where each marker is ``(column, glyph, hex_color)`` or ``None``,
-        footer_parts are ``(text, hex_color)``, and f_peak_column is the
-        dominant-frequency spectrum column (or None). The footer text leads with
-        each cursor's glyph so the readout is self-keying.
+        Returns ``(f_peak_marker, footer_parts, f_peak_column)`` where the
+        marker is ``(column, glyph, hex_color)`` or ``None``, footer_parts are
+        ``(text, hex_color)``, and f_peak_column is the dominant-frequency
+        spectrum column (or None). The footer text leads with the cursor's glyph
+        so the readout is self-keying.
         """
         state = self._state.visualizer_state
         types = self._state.visualizer_types
         footer: list[tuple[str, str]] = []
-        pitch_marker: tuple[int, str, str] | None = None
         f_peak_marker: tuple[int, str, str] | None = None
 
         f_peak_col: int | None = None
@@ -1004,19 +1025,10 @@ class SendspinUI:
             f_peak_col = freq_to_display_column(f_peak_freq, width)
             if f_peak_col is not None:
                 f_peak_marker = (f_peak_col, "△", f_peak_color)
-            # Pad to 5 digits (max 20000 Hz) so the pitch label after it stays put.
+            # Pad to 5 digits (max 20000 Hz) so the label width stays put.
             footer.append((f"△ f_peak: {f_peak_freq:>5} Hz", f_peak_color))
 
-        note = state.pitch_note
-        pitch_freq = state.pitch_freq
-        if state.has_pitch:
-            assert pitch_freq is not None
-            col = freq_to_display_column(pitch_freq, width)
-            if col is not None:
-                pitch_marker = (col, "▲", pitch_color)
-            footer.append((f"▲ pitch: {note}", pitch_color))
-
-        return f_peak_marker, pitch_marker, footer, f_peak_col
+        return f_peak_marker, footer, f_peak_col
 
     @staticmethod
     def _gutter_label(label: str, gutter: int, strip: Text, row_bg: str) -> Text:
@@ -1055,7 +1067,7 @@ class SendspinUI:
             selector = self._cached_panel(
                 "server_selector",
                 (
-                    tuple(s.url for s in self._state.available_servers),
+                    tuple((s.name, s.url) for s in self._state.available_servers),
                     self._state.selected_server_index,
                     self._state.server_url,
                     self._is_highlighted("selector-up"),
@@ -1065,6 +1077,17 @@ class SendspinUI:
                 self._build_server_selector_panel,
             )
             layout.add_row(selector)
+            return layout
+
+        # Pairing takes priority over the normal layout: it blocks playback
+        # until the operator approves this client on the server.
+        if self._state.pairing_code:
+            pairing = self._cached_panel(
+                "pairing",
+                (self._state.pairing_code,),
+                self._build_pairing_panel,
+            )
+            layout.add_row(pairing)
             return layout
 
         narrow = width < 80
@@ -1111,7 +1134,7 @@ class SendspinUI:
         else:
             progress = self._cached_panel(
                 "progress",
-                (self._state.track_progress_ms, self._state.track_duration_ms, width),
+                (self._current_progress_ms(), self._state.track_duration_ms, width),
                 lambda: self._build_progress_bar(expand=True),
             )
 
@@ -1197,8 +1220,9 @@ class SendspinUI:
 
         # Visualizer: fill remaining terminal space
         if self._state.visualizer_enabled:
-            panel_height = self._measure_layout_height(layout)
-            remaining = self._console.height - panel_height
+            if self._state.panel_height is None:
+                self._state.panel_height = self._measure_layout_height(layout)
+            remaining = self._console.height - self._state.panel_height
             if remaining >= 3:
                 for row in self._build_visualizer_rows(remaining):
                     layout.add_row(row)
@@ -1247,19 +1271,6 @@ class SendspinUI:
 
     def set_playback_state(self, state: PlaybackStateType) -> None:
         """Update playback state."""
-        # When leaving PLAYING, capture interpolated progress so display doesn't jump
-        if (
-            self._state.playback_state == PlaybackStateType.PLAYING
-            and state != PlaybackStateType.PLAYING
-            and self._state.progress_updated_at > 0
-            and self._state.track_duration_ms
-        ):
-            elapsed_ms = (time.monotonic() - self._state.progress_updated_at) * 1000
-            interpolated = (self._state.track_progress_ms or 0) + int(elapsed_ms)
-            self._state.track_progress_ms = min(self._state.track_duration_ms, interpolated)
-            # Reset timestamp so resume starts fresh from captured position
-            self._state.progress_updated_at = time.monotonic()
-
         self._state.playback_state = state
         self.refresh()
 
@@ -1279,14 +1290,12 @@ class SendspinUI:
         """Update track progress."""
         self._state.track_progress_ms = progress_ms
         self._state.track_duration_ms = duration_ms
-        self._state.progress_updated_at = time.monotonic()
         self.refresh()
 
     def clear_progress(self) -> None:
-        """Clear track progress completely, preventing any interpolation."""
+        """Clear track progress completely."""
         self._state.track_progress_ms = None
         self._state.track_duration_ms = None
-        self._state.progress_updated_at = 0.0
         self.refresh()
 
     def set_volume(self, volume: int | None, *, muted: bool | None = None) -> None:
@@ -1332,12 +1341,11 @@ class SendspinUI:
         self,
         spectrum: list[int] | None,
         loudness: int | None,
-        pitch_midi_q88: int | None = None,
         f_peak_freq: int | None = None,
     ) -> None:
         """Update visualizer state with new frame data."""
         if self._state.visualizer_enabled:
-            self._state.visualizer_state.update(spectrum, loudness, pitch_midi_q88, f_peak_freq)
+            self._state.visualizer_state.update(spectrum, loudness, f_peak_freq)
             self.refresh()
 
     def set_visualizer_types(self, types: frozenset[str]) -> None:
@@ -1353,6 +1361,11 @@ class SendspinUI:
             self._state.beat_state.clear()
             self._state.peak_state.clear()
             self._state.visualizer_types = frozenset()
+        self.refresh()
+
+    def set_track_position_source(self, position_ms: Callable[[], int | None] | None) -> None:
+        """Inject the callable that returns the current track position in milliseconds."""
+        self._state.track_position_ms = position_ms
         self.refresh()
 
     def set_server_clock(self, now_us: Callable[[], int] | None) -> None:
@@ -1416,6 +1429,11 @@ class SendspinUI:
     def is_server_selector_visible(self) -> bool:
         """Check if the server selector is currently visible."""
         return self._state.show_server_selector
+
+    def show_pairing_code(self, code: str | None) -> None:
+        """Show (or clear, on ``None``) the derived dynamic pairing code."""
+        self._state.pairing_code = code
+        self.refresh()
 
     def move_server_selection(self, delta: int) -> None:
         """Move the server selection by delta (-1 for up, +1 for down)."""

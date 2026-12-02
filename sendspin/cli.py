@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import errno
 import logging
 import os
 import socket
 import sys
 import traceback
 from collections.abc import Sequence
+from dataclasses import replace
 from importlib.metadata import version
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from sendspin.alsa_volume import AVAILABLE as ALSA_AVAILABLE
 from sendspin.alsa_volume import (
@@ -23,12 +25,19 @@ from sendspin.hardware_volume import HardwareVolumeController
 from sendspin.hardware_volume import UNAVAILABLE_REASON as HW_VOLUME_UNAVAILABLE_REASON
 from sendspin.hardware_volume import async_check_available as hw_volume_check_available
 from sendspin.hook_volume import HookVolumeController
-from sendspin.settings import ClientSettings, get_client_settings, get_serve_settings
+from sendspin.settings import (
+    ClientSettings,
+    get_client_identity,
+    get_client_pairing_store,
+    get_client_settings,
+    get_serve_settings,
+)
 from sendspin.volume_controller import VolumeController
 
 if TYPE_CHECKING:
     from aiosendspin.client import SendspinClient
     from aiosendspin.models.player import SupportedAudioFormat
+    from aiosendspin.noise import ClientPairingStore, Identity
 
     from sendspin.audio_devices import AudioDevice
     from sendspin.source_stream import SourceStreamer
@@ -41,6 +50,12 @@ Please install PortAudio for your system:
   • Debian/Ubuntu/Raspberry Pi: sudo apt-get install libportaudio2
   • macOS: brew install portaudio
   • Other systems: https://www.portaudio.com/"""
+
+PULSEAUDIO_UNREACHABLE_ERROR = "PulseAudio_Initialize: Can't connect to server"
+PULSEAUDIO_UNREACHABLE_MESSAGE = (
+    "PortAudio can't connect to a PulseAudio server, which some builds need even for ALSA.\n"
+    "Install pipewire-pulse and run Sendspin as the user whose session runs it."
+)
 
 PLAYER_APP_SENTINEL = "player"
 EXPLICIT_APPS = frozenset(
@@ -91,6 +106,11 @@ def list_audio_devices() -> None:
     except OSError as e:
         if "PortAudio library not found" in str(e):
             print(PORTAUDIO_NOT_FOUND_MESSAGE)
+            sys.exit(1)
+        raise
+    except Exception as e:
+        if PULSEAUDIO_UNREACHABLE_ERROR in str(e):
+            print(f"Error: {PULSEAUDIO_UNREACHABLE_MESSAGE}")
             sys.exit(1)
         raise
 
@@ -196,9 +216,14 @@ def _add_player_runtime_options(target: ArgumentTarget, *, suppress_defaults: bo
         help="Friendly name for this client (defaults to hostname)",
     )
     target.add_argument(
-        "--id",
+        "--settings-dir",
+        type=str,
         default=default,
-        help="Unique identifier for this client (defaults to sendspin-cli-<hostname>)",
+        help=(
+            "Directory to store settings, identity, and pairing records "
+            "(default: ~/.config/sendspin). Use a distinct directory to run "
+            "multiple instances on the same computer as separate clients."
+        ),
     )
     target.add_argument(
         "--log-level",
@@ -207,10 +232,16 @@ def _add_player_runtime_options(target: ArgumentTarget, *, suppress_defaults: bo
         help="Logging level to use (default: INFO)",
     )
     target.add_argument(
-        "--static-delay-ms",
+        "--output-delay-ms",
         type=float,
         default=default,
         help="Extra playback delay in milliseconds applied after clock sync",
+    )
+    target.add_argument(
+        "--static-delay-ms",
+        type=float,
+        default=default,
+        help=argparse.SUPPRESS,
     )
     target.add_argument(
         "--audio-device",
@@ -244,6 +275,13 @@ def _add_player_runtime_options(target: ArgumentTarget, *, suppress_defaults: bo
         type=arg_str_to_bool,
         metavar="{true,false}",
         help="Enable or disable hardware/system volume control (daemon: on, TUI: off)",
+    )
+    target.add_argument(
+        "--unpaired-access",
+        default=default,
+        type=arg_str_to_bool,
+        metavar="{true,false}",
+        help="Allow servers to play on this client without pairing (default: true)",
     )
     target.add_argument(
         "--manufacturer",
@@ -485,6 +523,11 @@ def _build_parser() -> argparse.ArgumentParser:
         default=1,
         help="Number of server worker processes (default: 1)",
     )
+    serve_parser.add_argument(
+        "--allow-unencrypted",
+        action="store_true",
+        help="Accept older players that don't support encryption",
+    )
 
     # Daemon subcommand
     daemon_parser = subparsers.add_parser(
@@ -517,21 +560,22 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Friendly name for this client (defaults to hostname)",
     )
     daemon_parser.add_argument(
-        "--id",
-        default=None,
-        help="Unique identifier for this client (defaults to sendspin-cli-<hostname>)",
-    )
-    daemon_parser.add_argument(
         "--log-level",
         default=None,
         choices=["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"],
         help="Logging level to use (default: INFO)",
     )
     daemon_parser.add_argument(
-        "--static-delay-ms",
+        "--output-delay-ms",
         type=float,
         default=None,
         help="Extra playback delay in milliseconds applied after clock sync",
+    )
+    daemon_parser.add_argument(
+        "--static-delay-ms",
+        type=float,
+        default=None,
+        help=argparse.SUPPRESS,
     )
     daemon_parser.add_argument(
         "--audio-device",
@@ -557,7 +601,11 @@ def _build_parser() -> argparse.ArgumentParser:
         "--settings-dir",
         type=str,
         default=None,
-        help="Directory to store settings (default: ~/.config/sendspin)",
+        help=(
+            "Directory to store settings, identity, and pairing records "
+            "(default: ~/.config/sendspin). Use a distinct directory to run "
+            "multiple instances on the same computer as separate clients."
+        ),
     )
     daemon_parser.add_argument(
         "--disable-mpris",
@@ -570,6 +618,13 @@ def _build_parser() -> argparse.ArgumentParser:
         type=arg_str_to_bool,
         metavar="{true,false}",
         help="Enable or disable hardware/system volume control (daemon: on, TUI: off)",
+    )
+    daemon_parser.add_argument(
+        "--unpaired-access",
+        default=None,
+        type=arg_str_to_bool,
+        metavar="{true,false}",
+        help="Allow servers to play on this client without pairing (default: true)",
     )
     daemon_parser.add_argument(
         "--hook-start",
@@ -743,19 +798,16 @@ class CLIError(Exception):
         self.exit_code = exit_code
 
 
-def _resolve_client_info(client_id: str | None, client_name: str | None) -> tuple[str, str]:
-    """Determine client ID and name, using hostname as fallback."""
-    if client_id is not None and client_name is not None:
-        return client_id, client_name
+def _resolve_client_name(client_name: str | None) -> str:
+    """Determine the client's friendly name, using hostname as fallback."""
+    if client_name is not None:
+        return client_name
 
     hostname = socket.gethostname()
     if not hostname:
-        raise CLIError("Unable to determine hostname. Please specify --id and/or --name", 1)
+        raise CLIError("Unable to determine hostname. Please specify --name", 1)
 
-    return (
-        client_id or f"sendspin-cli-{hostname}",
-        client_name or hostname,
-    )
+    return hostname
 
 
 def _resolve_preferred_format(
@@ -816,6 +868,7 @@ async def _run_serve_mode(args: argparse.Namespace) -> int:
         port=args.port,
         name=args.name,
         clients=args.clients or settings.clients,
+        allow_unencrypted=args.allow_unencrypted,
     )
     if args.workers < 1:
         print("Error: --workers must be at least 1")
@@ -905,7 +958,7 @@ async def _run_source_mode(args: argparse.Namespace) -> int:
             return 1
         print(f"Using discovered server: {url}")
 
-    _, client_name = _resolve_client_info(args.id or settings.client_id, args.name)
+    client_name = _resolve_client_name(args.name)
     identity, pairing_store = await get_client_security(settings)
     client_id = identity.peer_id
     codec = AudioCodec(codec_str)
@@ -927,16 +980,18 @@ async def _run_source_mode(args: argparse.Namespace) -> int:
         features=ClientHelloSourceFeatures(line_sense=args.line_sense)
     )
 
-    async def display_pin(pin: str | None) -> None:
-        if pin is not None:
-            print(f"Pairing PIN: {pin}")
+    async def display_pairing_code(pairing_code: str | None, *, grouped: str | None) -> None:
+        if grouped is not None:
+            print(f"Pairing required: enter pairing code {grouped} on the server.")
 
     client = _SendspinClient(
         identity=identity,
         client_name=client_name,
         roles=[Roles.SOURCE],
         pairing_store=pairing_store,
-        pairing_support=PairingSupport(pin_display=display_pin, offer_static_pin=False),
+        pairing_support=PairingSupport(
+            pairing_code_display=display_pairing_code, offer_static_pairing_code=False
+        ),
         source_support=support,
     )
     client.open_pairing_window()
@@ -977,24 +1032,22 @@ async def _run_daemon_mode(
     settings: ClientSettings,
     audio_device: AudioDevice,
     volume_controller: VolumeController | None,
+    identity: Identity,
+    pairing_store: ClientPairingStore,
 ) -> int:
     """Run the client in daemon mode (no UI)."""
     from sendspin.daemon.daemon import DaemonArgs, SendspinDaemon
-    from sendspin.settings import get_client_security
 
-    _, client_name = _resolve_client_info(args.id, args.name)
-    identity, pairing_store = await get_client_security(settings)
-    client_id = identity.peer_id
+    client_name = _resolve_client_name(args.name)
 
     daemon_args = DaemonArgs(
         audio_device=audio_device,
         url=args.url,
-        client_id=client_id,
-        client_name=client_name,
         identity=identity,
         pairing_store=pairing_store,
+        client_name=client_name,
         settings=settings,
-        static_delay_ms=args.static_delay_ms,
+        output_delay_ms=args.output_delay_ms,
         listen_port=args.listen_port,
         use_mpris=args.use_mpris,
         preferred_format=_resolve_preferred_format(args.audio_format, audio_device),
@@ -1097,7 +1150,12 @@ def main() -> int:
 
 async def _run_client_mode(args: argparse.Namespace) -> int:
     """Run the client in TUI or daemon mode."""
-    from sendspin.audio_devices import resolve_audio_device
+    try:
+        from sendspin.audio_devices import resolve_audio_device
+    except Exception as e:
+        if PULSEAUDIO_UNREACHABLE_ERROR not in str(e):
+            raise
+        raise CLIError(PULSEAUDIO_UNREACHABLE_MESSAGE) from e
 
     # Handle deprecated --headless flag early so all downstream logic
     # can simply check args.command == "daemon".
@@ -1106,9 +1164,29 @@ async def _run_client_mode(args: argparse.Namespace) -> int:
         print("Routing to daemon mode...\n")
         args.command = "daemon"
 
+    # Handle deprecated --static-delay-ms, renamed to --output-delay-ms by the spec.
+    static_delay_ms = getattr(args, "static_delay_ms", None)
+    if static_delay_ms is not None:
+        print("Warning: --static-delay-ms is deprecated. Use --output-delay-ms instead.")
+        if getattr(args, "output_delay_ms", None) is None:
+            args.output_delay_ms = static_delay_ms
+
     is_daemon = args.command == "daemon"
+    mode: Literal["tui", "daemon"] = "daemon" if is_daemon else "tui"
     settings_dir = getattr(args, "settings_dir", None)
-    settings = await get_client_settings("daemon" if is_daemon else "tui", settings_dir)
+    settings = await get_client_settings(mode, settings_dir)
+    try:
+        identity = await get_client_identity(mode, settings_dir)
+        pairing_store = await get_client_pairing_store(mode, settings_dir)
+    except OSError as e:
+        if e.errno != errno.EROFS:
+            raise
+        raise CLIError(
+            f"Can't write {e.filename} because the file system is read-only. "
+            "If Sendspin runs as a systemd service, rerun the install script, or remove "
+            "ProtectHome=read-only from /etc/systemd/system/sendspin.service and run "
+            "'sudo systemctl daemon-reload && sudo systemctl restart sendspin'."
+        ) from e
 
     # Apply settings as defaults for CLI arguments (CLI > settings > hard-coded)
     url_from_settings = False
@@ -1117,12 +1195,10 @@ async def _run_client_mode(args: argparse.Namespace) -> int:
         url_from_settings = True
     if args.name is None:
         args.name = settings.name
-    if args.id is None:
-        args.id = settings.client_id
     if args.audio_device is None:
         args.audio_device = settings.audio_device
-    if args.static_delay_ms is None and settings.static_delay_ms != 0.0:
-        args.static_delay_ms = settings.static_delay_ms
+    if args.output_delay_ms is None and settings.output_delay_ms != 0.0:
+        args.output_delay_ms = settings.output_delay_ms
     if args.log_level is None:
         args.log_level = settings.log_level or "INFO"
     if is_daemon and getattr(args, "listen_port", None) is None:
@@ -1155,6 +1231,10 @@ async def _run_client_mode(args: argparse.Namespace) -> int:
         args.product_name = settings.product_name
     if args.interface is None:
         args.interface = settings.interface
+    if args.unpaired_access is None:
+        args.unpaired_access = settings.unpaired_access
+        if not isinstance(args.unpaired_access, bool):
+            raise CLIError("unpaired_access in the settings file must be true or false", 1)
 
     # Set up logging: daemon uses stderr, TUI writes to sendspin.log
     # so log output doesn't interfere with the Rich display.
@@ -1168,6 +1248,13 @@ async def _run_client_mode(args: argparse.Namespace) -> int:
         handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
         logging.basicConfig(level=log_level, handlers=[handler])
 
+    pairing_config = await pairing_store.get_pairing_config()
+    if pairing_config.unpaired_access_enabled != args.unpaired_access:
+        await pairing_store.store_pairing_config(
+            replace(pairing_config, unpaired_access_enabled=args.unpaired_access)
+        )
+        LOGGER.info("Unpaired access %s", "enabled" if args.unpaired_access else "disabled")
+
     audio_device = resolve_audio_device(args.audio_device)
 
     volume_controller: VolumeController | None = None
@@ -1180,7 +1267,7 @@ async def _run_client_mode(args: argparse.Namespace) -> int:
         if alsa_info is not None:
             card, element = alsa_info
             LOGGER.info(
-                "Using ALSA mixer volume control: card %d, element %r",
+                "Using ALSA mixer volume control: card %r, element %r",
                 card,
                 element,
             )
@@ -1199,25 +1286,23 @@ async def _run_client_mode(args: argparse.Namespace) -> int:
 
     # Handle daemon subcommand
     if args.command == "daemon":
-        return await _run_daemon_mode(args, settings, audio_device, volume_controller)
+        return await _run_daemon_mode(
+            args, settings, audio_device, volume_controller, identity, pairing_store
+        )
 
-    from sendspin.settings import get_client_security
     from sendspin.tui.app import AppArgs, SendspinApp
 
-    _, client_name = _resolve_client_info(args.id, args.name)
-    identity, pairing_store = await get_client_security(settings)
-    client_id = identity.peer_id
+    client_name = _resolve_client_name(args.name)
 
     app_args = AppArgs(
         audio_device=audio_device,
         url=args.url,
         url_from_settings=url_from_settings,
-        client_id=client_id,
-        client_name=client_name,
         identity=identity,
         pairing_store=pairing_store,
+        client_name=client_name,
         settings=settings,
-        static_delay_ms=args.static_delay_ms,
+        output_delay_ms=args.output_delay_ms,
         use_mpris=args.use_mpris,
         preferred_format=_resolve_preferred_format(args.audio_format, audio_device),
         volume_controller=volume_controller,

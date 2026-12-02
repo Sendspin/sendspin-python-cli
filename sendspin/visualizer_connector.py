@@ -16,6 +16,11 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def _heard_time_us(client: SendspinClient, server_timestamp_us: int) -> int:
+    """Client time at which audio with this server timestamp is heard, after the output delay."""
+    return client.compute_play_time(server_timestamp_us) + round(client.output_delay_ms * 1_000)
+
+
 class VisualizerHandler:
     """Bridges between SendspinClient visualizer data and the TUI.
 
@@ -41,7 +46,6 @@ class VisualizerHandler:
         # Attached to the next emitted spectrum frame so they ride the same
         # playhead schedule instead of being dropped.
         self._latest_loudness: int | None = None
-        self._latest_pitch_midi: int | None = None
         self._latest_f_peak_freq: int | None = None
 
     def attach_client(self, client: SendspinClient) -> None:
@@ -60,7 +64,6 @@ class VisualizerHandler:
             self._timer = None
         self._pending.clear()
         self._latest_loudness = None
-        self._latest_pitch_midi = None
         self._latest_f_peak_freq = None
         self._on_frame(VisualizerFrame(timestamp_us=0))
 
@@ -85,17 +88,15 @@ class VisualizerHandler:
         if self._client is None:
             return
 
-        # Queue frames by synced server timestamps (independent of local audio delay).
+        # Queue frames by when their audio is heard, after the output delay.
         for frame in frames:
             if frame.loudness is not None:
                 self._latest_loudness = frame.loudness
-            if frame.pitch_midi_q88 is not None:
-                self._latest_pitch_midi = frame.pitch_midi_q88
             if frame.f_peak_freq is not None:
                 self._latest_f_peak_freq = frame.f_peak_freq
             if frame.spectrum is None:
                 continue
-            play_time_us = self._client.compute_play_time(frame.timestamp_us)
+            play_time_us = _heard_time_us(self._client, frame.timestamp_us)
             self._pending.append((play_time_us, frame))
 
         if not self._pending:
@@ -106,7 +107,7 @@ class VisualizerHandler:
         """Handle stream end for visualizer role."""
         if roles is not None and "visualizer" not in roles:
             return
-        # reset() also drops the last-seen tonal values so a stale readout from
+        # reset() also drops the last-seen loudness and f_peak so a stale readout from
         # the previous stream can't survive into the next one.
         self.reset()
 
@@ -145,7 +146,6 @@ class VisualizerHandler:
         if latest_due is not None:
             if latest_due.loudness is None:
                 latest_due.loudness = self._latest_loudness
-            latest_due.pitch_midi_q88 = self._latest_pitch_midi
             latest_due.f_peak_freq = self._latest_f_peak_freq
             self._on_frame(latest_due)
 
@@ -273,7 +273,7 @@ class BeatHandler:
         self._cancel_timer()
 
         now_us = self._client.now_us()
-        play_us = self._client.compute_play_time(self._pending[0].timestamp_us)
+        play_us = _heard_time_us(self._client, self._pending[0].timestamp_us)
         delay_s = max(0.0, (play_us - now_us) / 1_000_000.0)
         loop = asyncio.get_running_loop()
         self._timer = loop.call_later(delay_s, self._emit_due_beats)
@@ -285,7 +285,7 @@ class BeatHandler:
             return
         now_us = self._client.now_us()
         while self._pending and (
-            self._client.compute_play_time(self._pending[0].timestamp_us) <= now_us
+            _heard_time_us(self._client, self._pending[0].timestamp_us) <= now_us
         ):
             beat = self._pending.popleft()
             self._on_beat(beat)
@@ -389,7 +389,7 @@ class PeakHandler:
         self._cancel_timer()
 
         now_us = self._client.now_us()
-        play_us = self._client.compute_play_time(self._pending[0][0])
+        play_us = _heard_time_us(self._client, self._pending[0][0])
         delay_s = max(0.0, (play_us - now_us) / 1_000_000.0)
         loop = asyncio.get_running_loop()
         self._timer = loop.call_later(delay_s, self._emit_due_peaks)
@@ -400,7 +400,7 @@ class PeakHandler:
         if self._client is None or not self._pending:
             return
         now_us = self._client.now_us()
-        while self._pending and self._client.compute_play_time(self._pending[0][0]) <= now_us:
+        while self._pending and _heard_time_us(self._client, self._pending[0][0]) <= now_us:
             timestamp_us, strength = self._pending.popleft()
             self._on_peak(timestamp_us, strength)
         if self._on_schedule is not None:

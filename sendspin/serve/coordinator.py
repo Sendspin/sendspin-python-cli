@@ -15,6 +15,7 @@ import signal
 import time
 from contextlib import suppress
 
+from aiosendspin.clock import RawMonotonicClock
 from aiosendspin.server.push_stream import DEFAULT_INITIAL_DELAY_US
 
 from sendspin.serve import get_local_ip
@@ -47,6 +48,7 @@ class ServeCoordinator:
         name: str,
         workers: int,
         log_level: str,
+        allow_unencrypted: bool = False,
     ) -> None:
         self.source = source
         self.source_format = source_format
@@ -54,6 +56,7 @@ class ServeCoordinator:
         self.name = name
         self.workers = workers
         self.log_level = log_level
+        self.allow_unencrypted = allow_unencrypted
         self.worker_ports = [port + i for i in range(workers)]
 
         # IPC
@@ -69,6 +72,8 @@ class ServeCoordinator:
         self._run_task: asyncio.Task[int] | None = None
         self._failed_workers: set[int] = set()
         self._reported_crashed: set[int] = set()
+        # Workers schedule audio on this clock, so play_start_us must come from it too.
+        self._clock = RawMonotonicClock()
 
     async def run(self) -> int:
         """Main coordinator loop."""
@@ -129,6 +134,7 @@ class ServeCoordinator:
                     self._status_queue,
                     self._total_listeners,
                     self.log_level,
+                    self.allow_unencrypted,
                 ),
             )
             p.start()
@@ -243,7 +249,9 @@ class ServeCoordinator:
                 audio_source = await decode_audio(self.source, source_format=self.source_format)
                 fmt = audio_source.format
 
-                play_start_us = int(time.monotonic() * 1_000_000) + DEFAULT_INITIAL_DELAY_US
+                stream_start_us = self._clock.now_us() + DEFAULT_INITIAL_DELAY_US
+                play_start_us = stream_start_us
+                samples_sent = 0
 
                 async for pcm_chunk in audio_source.generator:
                     if self._shutdown_requested:
@@ -263,8 +271,6 @@ class ServeCoordinator:
                         last_stats_time = now
 
                     frame_stride = (fmt.bit_depth // 8) * fmt.channels
-                    sample_count = len(pcm_chunk) // frame_stride
-                    chunk_duration_us = int(sample_count * 1_000_000 / fmt.sample_rate)
 
                     chunk_msg = AudioChunk(
                         pcm_bytes=pcm_chunk,
@@ -276,9 +282,11 @@ class ServeCoordinator:
                     for queue in self._audio_queues:
                         queue.put(chunk_msg)
 
-                    play_start_us += chunk_duration_us
+                    # Stamp from the total sample count so rounding never puts a chunk before the previous one's end.
+                    samples_sent += len(pcm_chunk) // frame_stride
+                    play_start_us = stream_start_us + samples_sent * 1_000_000 // fmt.sample_rate
 
-                    now_us = int(time.monotonic() * 1_000_000)
+                    now_us = self._clock.now_us()
                     ahead_us = play_start_us - DEFAULT_INITIAL_DELAY_US - now_us
                     if ahead_us > MAX_BUFFER_AHEAD_US:
                         await asyncio.sleep((ahead_us - MAX_BUFFER_AHEAD_US) / 1_000_000)

@@ -86,6 +86,9 @@ install_package() {
     esac
 
     if prompt_yn "Install now? ($CMD)"; then
+        if [ "$PKG_MGR" = "apt-get" ]; then
+            apt-get update || true
+        fi
         $CMD || { echo -e "${R}Failed${N}"; return 1; }
         return 0
     else
@@ -199,19 +202,11 @@ if sudo -u "$DAEMON_USER" bash -l -c "uv tool list" 2>/dev/null | grep -q "^send
     sudo -u "$DAEMON_USER" bash -l -c "uv tool upgrade sendspin" || { echo -e "${R}Failed${N}"; exit 1; }
     echo -e "  ${C}Release notes:${N} https://github.com/Sendspin/sendspin-cli/releases"
 else
-    sudo -u "$DAEMON_USER" bash -l -c "uv tool install sendspin" || { echo -e "${R}Failed${N}"; exit 1; }
+    sudo -u "$DAEMON_USER" bash -l -c "uv tool install --python 3.13 sendspin" || { echo -e "${R}Failed${N}"; exit 1; }
 fi
 
 # Grab the proper bin path from uv (in case it's non-standard)
 SENDSPIN_BIN="$(sudo -u "$DAEMON_USER" bash -l -c "uv tool dir --bin")/sendspin"
-
-# Function to generate client_id from name (convert to snake-case)
-# e.g., "Kitchen Music Player" -> "kitchen-music-player"
-generate_client_id() {
-    local name="$1"
-    # Convert to lowercase, replace spaces/special chars with hyphens, remove consecutive hyphens
-    echo "$name" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]\+/-/g' | sed 's/^-\+\|-\+$//g'
-}
 
 # Paths for current JSON config
 CONFIG_DIR="$DAEMON_HOME/.config/sendspin"
@@ -221,14 +216,24 @@ CONFIG_FILE="$CONFIG_DIR/settings-daemon.json"
 DAEMON_USER_UID=$(id -u "$DAEMON_USER")
 DAEMON_RUNTIME_DIR="/run/user/$DAEMON_USER_UID"
 
+# Some PortAudio builds can't start without a PulseAudio server, even for ALSA output
+if sudo -u "$DAEMON_USER" env XDG_RUNTIME_DIR="$DAEMON_RUNTIME_DIR" "$SENDSPIN_BIN" audio-devices list 2>&1 | grep -q -e "can't connect to a PulseAudio server" -e "PulseAudio_Initialize: Can't connect to server"; then
+    if [ "$PKG_MGR" != "apt-get" ]; then
+        echo -e "${R}Error:${N} PortAudio needs a PulseAudio server. Install pipewire-pulse for $DAEMON_USER and rerun the installer."
+        exit 1
+    fi
+    echo -e "${Y}Missing:${N} pipewire-pulse (this PortAudio build needs a PulseAudio server)"
+    install_package "pipewire-pulse" || exit 1
+    sudo -u "$DAEMON_USER" env XDG_RUNTIME_DIR="$DAEMON_RUNTIME_DIR" systemctl --user start pipewire-pulse.socket
+    echo -e "${G}✓${N} pipewire-pulse started for $DAEMON_USER"
+fi
+
 if [ -f "$CONFIG_FILE" ]; then
     echo -e "\n${G}✓${N} Existing config detected at ${B}$CONFIG_FILE${N} — keeping it as-is."
 else
     # No existing config — prompt and create one
     echo -e "\n${C}Configuration${N}"
     NAME=$(prompt_input "Client friendly name (shown in the UI)" "$(hostname)")
-    DEFAULT_CLIENT_ID="$(generate_client_id "$NAME")"
-    CLIENT_ID=$(prompt_input "Client ID (used in settings and scripts)" "$DEFAULT_CLIENT_ID")
 
     echo -e "\n${C}Audio Devices${N}"
     # List audio devices - try to detect session environment for accuracy
@@ -255,15 +260,13 @@ else
         sudo -u "$DAEMON_USER" tee "$CONFIG_FILE" > /dev/null << EOF
 {
   "name": "$NAME",
-  "client_id": "$CLIENT_ID",
   "audio_device": "$DEVICE"
 }
 EOF
     else
         sudo -u "$DAEMON_USER" tee "$CONFIG_FILE" > /dev/null << EOF
 {
-  "name": "$NAME",
-  "client_id": "$CLIENT_ID"
+  "name": "$NAME"
 }
 EOF
     fi

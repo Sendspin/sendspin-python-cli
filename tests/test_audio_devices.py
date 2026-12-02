@@ -7,7 +7,13 @@ from unittest.mock import patch
 import sounddevice
 
 import sendspin.audio_devices as _mod
-from sendspin.audio_devices import _try_alsa_device, resolve_input_device
+from sendspin.audio_devices import (
+    AudioDevice,
+    _check_format,
+    _try_alsa_device,
+    detect_supported_audio_formats,
+    resolve_input_device,
+)
 
 
 def test_try_alsa_device_returns_device_when_portaudio_accepts():
@@ -134,3 +140,55 @@ def test_resolve_input_device_accepts_alsa_only_device():
         result = resolve_input_device("hw:CARD=USB,DEV=0")
 
     assert result.device_id == "hw:CARD=USB,DEV=0"
+
+
+def _alsa_only_device() -> AudioDevice:
+    """A device resolved by name that PortAudio cannot resolve itself."""
+    return AudioDevice(
+        index=None,
+        name="hw:CARD=sndrpihifiberry,DEV=0",
+        output_channels=2,
+        sample_rate=48000.0,
+        is_default=False,
+        alsa_device_name="hw:CARD=sndrpihifiberry,DEV=0",
+    )
+
+
+def test_check_format_reports_unsupported_for_unknown_device_name():
+    """PortAudio raises ValueError for raw ALSA names; treat it as unsupported, not fatal."""
+    with patch.object(
+        sounddevice,
+        "check_output_settings",
+        side_effect=ValueError("No output device matching"),
+    ):
+        assert _check_format(_alsa_only_device(), 48000, 2, "int16") is False
+
+
+def test_detect_supported_audio_formats_falls_back_for_alsa_only_device():
+    """Startup must not raise for a device PortAudio cannot probe."""
+    with patch.object(
+        sounddevice,
+        "check_output_settings",
+        side_effect=ValueError("No output device matching"),
+    ):
+        formats = detect_supported_audio_formats(_alsa_only_device())
+
+    assert formats, "expected safe-default formats for an unprobeable device"
+
+
+def test_detect_supported_audio_formats_checks_complete_combinations():
+    """Only advertise formats supported at the requested rate, depth, and channels."""
+
+    def check_output_settings(
+        *, device: int | str, samplerate: int, channels: int, dtype: str
+    ) -> None:
+        if (samplerate, channels, dtype) != (96000, 2, "int24"):
+            raise ValueError("unsupported format")
+
+    with patch.object(sounddevice, "check_output_settings", side_effect=check_output_settings):
+        formats = detect_supported_audio_formats(_alsa_only_device())
+
+    assert [(fmt.codec, fmt.sample_rate, fmt.bit_depth, fmt.channels) for fmt in formats] == [
+        (_mod.AudioCodec.FLAC, 96000, 24, 2),
+        (_mod.AudioCodec.PCM, 96000, 24, 2),
+    ]
