@@ -243,7 +243,8 @@ class _ClientDiscoveryListener:
 
         # Track this client
         self._clients[name] = DiscoveredClient(
-            name=name.removesuffix(f".{CLIENT_SERVICE_TYPE}"),
+            name=_txt_value(info.properties, b"name")
+            or name.removesuffix(f".{CLIENT_SERVICE_TYPE}"),
             url=url,
             host=host,
             port=info.port,
