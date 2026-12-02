@@ -250,7 +250,7 @@ def _add_player_runtime_options(target: ArgumentTarget, *, suppress_defaults: bo
         type=_max_volume_arg,
         default=default,
         metavar="1-100",
-        help="Maximum output volume; volume commands and reported volume are scaled to it (default: 100)",
+        help="Output volume 1-100 that full volume plays at (default: 100)",
     )
     target.add_argument(
         "--unpaired-access",
@@ -504,7 +504,7 @@ def _build_parser() -> argparse.ArgumentParser:
         type=_max_volume_arg,
         default=None,
         metavar="1-100",
-        help="Maximum output volume; volume commands and reported volume are scaled to it (default: 100)",
+        help="Output volume 1-100 that full volume plays at (default: 100)",
     )
     daemon_parser.add_argument(
         "--hardware-volume",
