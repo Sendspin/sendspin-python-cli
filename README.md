@@ -303,10 +303,10 @@ The specified format is validated against the audio device on startup. If the de
 
 ```bash
 # TUI
-sendspin --audio-format pcm:48000:24:2 --force-audio-format
+sendspin --audio-format flac:48000:24:2 --force-audio-format
 
 # Daemon
-sendspin daemon --audio-format pcm:48000:24:2 --force-audio-format
+sendspin daemon --audio-format flac:48000:24:2 --force-audio-format
 ```
 
 ### System Volume Control
