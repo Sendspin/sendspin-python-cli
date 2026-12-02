@@ -216,8 +216,7 @@ def _add_player_runtime_options(target: ArgumentTarget, *, suppress_defaults: bo
         action="store_true",
         default=argparse.SUPPRESS if suppress_defaults else False,
         help=(
-            "Advertise only the --audio-format as supported format "
-            "instead of just preferring it."
+            "Advertise only the --audio-format as supported format instead of just preferring it."
         ),
     )
     target.add_argument(
@@ -470,8 +469,7 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         default=False,
         help=(
-            "Advertise only the --audio-format as supported format "
-            "instead of just preferring it."
+            "Advertise only the --audio-format as supported format instead of just preferring it."
         ),
     )
     daemon_parser.add_argument(
