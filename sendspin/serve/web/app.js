@@ -493,6 +493,8 @@ function createPlayer({ SendspinPlayer }) {
   return new SendspinPlayer({
     url: sendspinUrl,
     onStateChange: handlePlayerStateChange,
+    // A fresh client id per page load, so tabs in one browser don't replace each other's connection.
+    storage: null,
   });
 }
 
