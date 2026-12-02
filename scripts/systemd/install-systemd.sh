@@ -285,6 +285,7 @@ if systemctl is-active --quiet sendspin.service 2>/dev/null; then
 fi
 
 # Install service. The daemon user's systemd manager provides the PipeWire or PulseAudio socket.
+# Starting through /usr/bin/env keeps SELinux from blocking sendspin in the daemon user's home folder.
 cat > /etc/systemd/system/sendspin.service << EOF
 [Unit]
 Description=Sendspin Multi-Room Audio Client
@@ -295,7 +296,8 @@ Wants=network-online.target user@$DAEMON_USER_UID.service
 Type=simple
 User=$DAEMON_USER
 Environment=XDG_RUNTIME_DIR=/run/user/$DAEMON_USER_UID
-ExecStart=$SENDSPIN_BIN daemon
+ExecStart=/usr/bin/env $SENDSPIN_BIN daemon
+SyslogIdentifier=sendspin
 Restart=on-failure
 RestartSec=10
 StandardOutput=journal
