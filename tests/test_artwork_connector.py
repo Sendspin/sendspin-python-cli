@@ -95,40 +95,11 @@ def test_channels_1_to_3_are_ignored() -> None:
     assert received == []
 
 
-def test_stream_clear_with_artwork_role_emits_none() -> None:
-    received: list[PILImage.Image | None] = []
-    handler = ArtworkHandler(on_image=received.append)
+def test_stream_clear_is_ignored() -> None:
     client = _FakeClient()
-    handler.attach_client(client)
-    on_clear = client.stream_clear_listeners[0]
+    ArtworkHandler(on_image=lambda _image: None).attach_client(client)
 
-    on_clear(["artwork"])
-
-    assert received == [None]
-
-
-def test_stream_clear_with_unrelated_role_does_nothing() -> None:
-    received: list[PILImage.Image | None] = []
-    handler = ArtworkHandler(on_image=received.append)
-    client = _FakeClient()
-    handler.attach_client(client)
-    on_clear = client.stream_clear_listeners[0]
-
-    on_clear(["player"])
-
-    assert received == []
-
-
-def test_stream_clear_with_none_clears() -> None:
-    received: list[PILImage.Image | None] = []
-    handler = ArtworkHandler(on_image=received.append)
-    client = _FakeClient()
-    handler.attach_client(client)
-    on_clear = client.stream_clear_listeners[0]
-
-    on_clear(None)
-
-    assert received == [None]
+    assert client.stream_clear_listeners == []
 
 
 def test_stream_end_with_artwork_role_emits_none() -> None:
@@ -166,4 +137,3 @@ def test_detach_is_silent_and_unsubscribes() -> None:
     assert received == []  # detach must not fire callbacks
     assert client.artwork_listeners == []
     assert client.stream_end_listeners == []
-    assert client.stream_clear_listeners == []
