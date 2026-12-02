@@ -171,9 +171,10 @@ uv run sendspin serve --demo                   # Server mode (Sendspin Party); o
 ### Bumping aiosendspin (or any protocol change)
 Every mode depends on aiosendspin, and each in its own way. Check them all:
 1. **Players:** run the TUI and the daemon against a real server (Music Assistant), including pairing, track changes, the visualizer toggle (`v`) and the output delay.
-2. **Server-initiated daemon with two servers:** this exercises admission (`another_server`, `concurrent_attempt`).
-3. **Serve mode:** run `sendspin serve --demo`, open the web player in a browser and confirm it plays. Check the server log for refused connections. If the protocol changed, update the pinned sendspin-js version in `serve/web/app.js` to match.
-4. **Grep for removed or renamed APIs** across `sendspin/`, including `sendspin/serve/`, not only the player code.
+2. **Server-initiated daemon with two servers:** run `sendspin daemon` without `--url`, and while one server plays, connect a second one (`sendspin serve --demo --client ws://<daemon host>:8928/sendspin` works). The daemon log should show `Switching to server` or `Incoming connection was not admitted`, and no errors.
+3. **Serve mode:** run `sendspin serve --demo`, open the web player in a browser and confirm it plays. Check the server log for refused connections and the browser console for errors. If the protocol changed, update the pinned sendspin-js version in `serve/web/app.js` to match, and raise the `app.js?v=` number in `serve/web/index.html` so browsers load the new file.
+4. **Run `uv run mypy sendspin` and `uv run pytest`:** mypy reports each removed or renamed name the CLI imports or calls, also in `sendspin/serve/`. Also check the methods the CLI overrides, like the pairing store methods in `PartyPairingStore`: aiosendspin stops calling an override whose name changed, and mypy only notices when the override calls `super()`.
+5. **aiosendspin-mpris:** it depends on aiosendspin too, and neither the lock file nor mypy checks it. Grep its installed source for the names the new aiosendspin removed, and bump it when it uses one.
 
 ### Development commands
 ```bash
