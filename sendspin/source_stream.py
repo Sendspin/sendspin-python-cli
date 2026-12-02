@@ -13,7 +13,6 @@ import asyncio
 import logging
 import math
 import struct
-import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -189,17 +188,10 @@ class SourceStreamer:
     async def _stream_linein(self) -> None:
         import sounddevice  # noqa: PLC0415
 
-        cfg = self._config
-        if cfg.device is not None:
-            from sendspin.audio_devices import resolve_input_device  # noqa: PLC0415
+        from sendspin.audio_devices import resolve_input_device  # noqa: PLC0415
 
-            device = resolve_input_device(cfg.device)
-            if device.alsa_device_name is not None:
-                await self._stream_alsa(device.alsa_device_name)
-                return
-            device_id: int | str | None = device.device_id
-        else:
-            device_id = None
+        cfg = self._config
+        device = resolve_input_device(cfg.device)
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue[tuple[bytes, int]] = asyncio.Queue(maxsize=32)
 
@@ -220,55 +212,16 @@ class SourceStreamer:
             channels=cfg.channels,
             dtype="int16",
             blocksize=cfg.samples_per_frame,
-            device=device_id,
+            device=device.index,
             callback=_callback,
         )
         with stream:
             logger.info(
                 "Capturing from input device %s (%d Hz, %d ch)",
-                cfg.device or "default",
+                device.name,
                 cfg.sample_rate,
                 cfg.channels,
             )
             while True:
                 data, capture_us = await queue.get()
                 await self._send_frame(data, capture_us)
-
-    async def _stream_alsa(self, device: str) -> None:
-        """Capture a raw ALSA PCM directly with arecord."""
-        cfg = self._config
-        process = await asyncio.create_subprocess_exec(
-            "arecord",
-            "-q",
-            "-D",
-            device,
-            "-t",
-            "raw",
-            "-f",
-            "S16_LE",
-            "-r",
-            str(cfg.sample_rate),
-            "-c",
-            str(cfg.channels),
-            "--period-size",
-            str(cfg.samples_per_frame),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=sys.stderr,
-        )
-        assert process.stdout is not None
-        frame_bytes = cfg.samples_per_frame * cfg.channels * 2
-        try:
-            while True:
-                try:
-                    data = await process.stdout.readexactly(frame_bytes)
-                except asyncio.IncompleteReadError as exc:
-                    if exc.partial:
-                        logger.warning("Discarding %d trailing ALSA PCM bytes", len(exc.partial))
-                    break
-                await self._send_frame(data)
-            if await process.wait() != 0:
-                raise RuntimeError(f"arecord exited with status {process.returncode}")
-        finally:
-            if process.returncode is None:
-                process.terminate()
-                await process.wait()

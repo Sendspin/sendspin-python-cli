@@ -378,9 +378,6 @@ sendspin source
 # Connect to a specific server, with a specific input device and codec
 sendspin source --url ws://192.168.1.50:8927/sendspin --audio-device 2 --codec flac
 
-# Capture directly from an ALSA PCM device
-sendspin source --audio-device hw:CARD=USB,DEV=0
-
 # Stream a 440 Hz sine test tone (no capture hardware needed)
 sendspin source --input sine
 ```
@@ -395,7 +392,7 @@ Key options:
 
 - `--url`: server to connect to. Without it, the source listens on `--port` (default 8929) and advertises itself via mDNS, so servers on the network connect to it, like the [daemon](#daemon-mode).
 - `--input {linein,sine}`: capture from a real input device, or generate a sine test tone. Defaults to `linein`; passing `--audio-device` implies `linein`.
-- `--audio-device`: input device index, name, or raw ALSA PCM name (see `audio-devices inputs`; raw ALSA capture requires `arecord`).
+- `--audio-device`: input device index or name prefix (see `audio-devices inputs`).
 - `--codec {pcm,opus,flac}`: codec used to encode captured audio before sending (default `pcm`). Capture is 16-bit.
 - `--sample-rate` / `--channels`: capture format (default 48000 Hz, 2 channels, or 1 for a mono input).
 - `--interface`: IP address of the network interface to listen and advertise on (see [Network Interface Binding](#network-interface-binding)).

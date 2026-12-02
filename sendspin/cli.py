@@ -162,7 +162,7 @@ def list_audio_devices() -> None:
 def list_input_devices() -> None:
     """List all available audio input (capture) devices."""
     try:
-        from sendspin.audio_devices import list_alsa_input_devices, query_input_devices
+        from sendspin.audio_devices import query_input_devices
     except OSError as e:
         if "PortAudio library not found" in str(e):
             print(PORTAUDIO_NOT_FOUND_MESSAGE)
@@ -191,13 +191,6 @@ def list_input_devices() -> None:
             f"       Channels: {device.input_channels}, "
             f"Sample rate: {device.sample_rate} Hz"
         )
-    alsa_devices = list_alsa_input_devices()
-    if alsa_devices:
-        print("\nALSA capture devices:")
-        for name, description in alsa_devices:
-            print(f"  {name}")
-            if description:
-                print(f"       {description}")
     if devices:
         default = next((d for d in devices if d.is_default), devices[0])
         print(
@@ -420,10 +413,7 @@ def _add_source_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentP
         "--audio-device",
         dest="source_device",
         default=None,
-        help=(
-            "Audio input device by index, name prefix, or raw ALSA device name "
-            "(see 'sendspin audio-devices inputs')"
-        ),
+        help=("Audio input device by index or name prefix (see 'sendspin audio-devices inputs')"),
     )
     source_parser.add_argument(
         "--codec",

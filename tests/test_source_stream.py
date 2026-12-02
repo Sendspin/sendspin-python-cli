@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 from aiosendspin.models.core import ServerCommandPayload
 from aiosendspin.models.source import SourceCommandServerPayload
 from aiosendspin.models.types import AudioCodec, SignalState
 
+from sendspin.audio_devices import InputDevice
 from sendspin.source_stream import SourceStreamConfig, SourceStreamer
 
 
@@ -139,7 +140,13 @@ async def test_line_in_frames_carry_their_capture_time() -> None:
             return None
 
     await streamer._begin_stream()  # noqa: SLF001
-    with patch("sounddevice.RawInputStream", _FakeStream):
+    with (
+        patch("sounddevice.RawInputStream", _FakeStream),
+        patch(
+            "sendspin.audio_devices.resolve_input_device",
+            return_value=InputDevice(0, "Line In", 2, 48000.0, True),
+        ),
+    ):
         task = asyncio.create_task(streamer._stream_linein())  # noqa: SLF001
         while len(client.capture.frames) < 2:
             await asyncio.sleep(0)
@@ -234,22 +241,3 @@ async def test_stop_waits_for_in_progress_start() -> None:
 
     assert not streamer.streaming
     assert client.capture.stops == 1
-
-
-async def test_alsa_capture_uses_arecord() -> None:
-    """Raw ALSA names bypass PortAudio and stream arecord's PCM output."""
-    streamer, client = _make()
-    process = AsyncMock()
-    process.stdout.readexactly = AsyncMock(
-        side_effect=[b"\x01\x02" * 16, asyncio.IncompleteReadError(b"", 16)]
-    )
-    process.wait = AsyncMock(return_value=0)
-    process.returncode = 0
-
-    await streamer._begin_stream()  # noqa: SLF001
-    with patch("asyncio.create_subprocess_exec", AsyncMock(return_value=process)) as spawn:
-        await streamer._stream_alsa("hw:CARD=USB,DEV=0")  # noqa: SLF001
-
-    assert spawn.await_args.args[:4] == ("arecord", "-q", "-D", "hw:CARD=USB,DEV=0")
-    assert spawn.await_args.args[-2:] == ("--period-size", "960")
-    assert client.capture.frames == [b"\x01\x02" * 16]
