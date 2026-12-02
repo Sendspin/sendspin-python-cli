@@ -18,6 +18,7 @@ from aiosendspin.models.types import PlaybackStateType, RepeatMode, UndefinedFie
 from aiosendspin.models.visualizer import BeatTiming
 from rich.console import Console, ConsoleOptions, RenderResult
 from rich.live import Live
+from rich.measure import Measurement
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
@@ -52,8 +53,8 @@ class _RefreshableLayout:
 # Duration in seconds to highlight a pressed shortcut
 SHORTCUT_HIGHLIGHT_DURATION = 0.15
 REFRESH_COALESCE_DELAY = 1 / 30
-PLAYBACK_REFRESH_INTERVAL = 0.25
-HIGHLIGHT_REFRESH_INTERVAL = 0.05
+PLAYBACK_REFRESH_INTERVAL = 1 / 4
+HIGHLIGHT_REFRESH_INTERVAL = 1 / 20
 VISUALIZER_REFRESH_INTERVAL = 1 / 60
 RESIZE_POLL_INTERVAL = 0.25
 
@@ -70,6 +71,17 @@ class ColorMode(Enum):
         if value == cls.LIGHT.value:
             return cls.LIGHT
         return cls.DARK
+
+
+class CachingPanel(Panel):
+    """Panel that reuses its measurement while the available width stays the same."""
+
+    _measurement: tuple[int, Measurement] | None = None
+
+    def __rich_measure__(self, console: Console, options: ConsoleOptions) -> Measurement:
+        if self._measurement is None or self._measurement[0] != options.max_width:
+            self._measurement = (options.max_width, super().__rich_measure__(console, options))
+        return self._measurement[1]
 
 
 # `dim` deliberately omitted: terminals render it ~50% grey, which fails the
@@ -101,7 +113,7 @@ class UIState:
     album: str | None = None
     track_progress_ms: int | None = None
     track_duration_ms: int | None = None
-    progress_updated_at: float = 0.0  # time.monotonic() when progress was updated
+    track_position_ms: Callable[[], int | None] | None = None
 
     # Volume
     volume: int | None = None
@@ -122,6 +134,8 @@ class UIState:
     # Repeat / Shuffle
     repeat_mode: RepeatMode | None = None
     shuffle: bool | None = None
+
+    panel_height: int | None = None
 
     # Visualizer
     visualizer_enabled: bool = False
@@ -228,8 +242,7 @@ class SendspinUI:
         """Check if the progress panel needs periodic refreshes."""
         return (
             self._state.playback_state == PlaybackStateType.PLAYING
-            and self._state.progress_updated_at > 0
-            and (self._state.track_duration_ms or 0) > 0
+            and self._state.track_progress_ms is not None
         )
 
     def _needs_visualizer_refresh(self) -> bool:
@@ -267,6 +280,8 @@ class SendspinUI:
         current_size = (size.width, size.height)
         changed = self._last_console_size is not None and current_size != self._last_console_size
         self._last_console_size = current_size
+        if changed:
+            self._state.panel_height = None
         return changed
 
     async def _refresh_loop(self) -> None:
@@ -306,6 +321,7 @@ class SendspinUI:
             return entry[1]
         panel = builder()
         self._panel_cache[name] = (key, panel)
+        self._state.panel_height = None
         return panel
 
     def highlight_shortcut(self, shortcut: str) -> None:
@@ -510,27 +526,25 @@ class SendspinUI:
         title: str,
         default_border: str,
         expand: bool = False,
-    ) -> Panel:
+    ) -> CachingPanel:
         """Build a Panel tinted with the current artwork palette when active."""
         border = self._palette_border_style() or default_border
         style = self._palette_panel_style()
         if style is None:
-            return Panel(content, title=title, border_style=border, expand=expand)
-        return Panel(content, title=title, border_style=border, style=style, expand=expand)
+            return CachingPanel(content, title=title, border_style=border, expand=expand)
+        return CachingPanel(content, title=title, border_style=border, style=style, expand=expand)
+
+    def _current_progress_ms(self) -> int:
+        """Track position to draw, holding the last known one while the source has none."""
+        position_ms = self._state.track_position_ms() if self._state.track_position_ms else None
+        if position_ms is not None:
+            self._state.track_progress_ms = position_ms
+        return self._state.track_progress_ms or 0
 
     def _build_progress_bar(self, *, expand: bool = False) -> Panel:
         """Build the progress bar panel."""
-        progress_ms = self._state.track_progress_ms or 0
+        progress_ms = self._current_progress_ms()
         duration_ms = self._state.track_duration_ms or 0
-
-        # Interpolate progress if playing
-        if (
-            self._state.playback_state == PlaybackStateType.PLAYING
-            and self._state.progress_updated_at > 0
-            and duration_ms > 0
-        ):
-            elapsed_ms = (time.monotonic() - self._state.progress_updated_at) * 1000
-            progress_ms += int(elapsed_ms)
 
         if duration_ms > 0:
             progress_ms = max(0, min(progress_ms, duration_ms))
@@ -538,25 +552,26 @@ class SendspinUI:
         percentage = progress_ms / duration_ms * 100 if duration_ms > 0 else 0
 
         # Time text (fixed width)
-        time_str = f"{self._format_time(progress_ms)} / {self._format_time(duration_ms)}"
-
-        # Calculate bar width: terminal - panel borders (4) - time text - spacing
-        bar_width = max(10, self._console.width - 4 - len(time_str) - 5)
-        filled = int(bar_width * percentage / 100)
-        empty = bar_width - filled
+        time_str = f"{self._format_time(progress_ms)} / {self._format_time(duration_ms or None)}"
 
         bar = Text()
-        bar.append("[", style=self._themed("dim"))
-        bar.append("=" * filled, style=self._themed("green bold"))
-        if filled < bar_width:
-            bar.append(">", style=self._themed("green bold"))
-            bar.append("-" * max(0, empty - 1), style=self._themed("dim"))
-        bar.append("] ", style=self._themed("dim"))
+        if duration_ms > 0:
+            # Calculate bar width: terminal - panel borders (4) - time text - spacing
+            bar_width = max(10, self._console.width - 4 - len(time_str) - 5)
+            filled = int(bar_width * percentage / 100)
+            empty = bar_width - filled
+
+            bar.append("[", style=self._themed("dim"))
+            bar.append("=" * filled, style=self._themed("green bold"))
+            if filled < bar_width:
+                bar.append(">", style=self._themed("green bold"))
+                bar.append("-" * max(0, empty - 1), style=self._themed("dim"))
+            bar.append("] ", style=self._themed("dim"))
 
         time_text_styled = Text()
         time_text_styled.append(self._format_time(progress_ms), style=self._themed("cyan"))
         time_text_styled.append(" / ", style=self._themed("dim"))
-        time_text_styled.append(self._format_time(duration_ms), style=self._themed("cyan"))
+        time_text_styled.append(self._format_time(duration_ms or None), style=self._themed("cyan"))
 
         # Use grid to keep bar and time on same line
         content = Table.grid(expand=True, padding=0)
@@ -1052,7 +1067,7 @@ class SendspinUI:
             selector = self._cached_panel(
                 "server_selector",
                 (
-                    tuple(s.url for s in self._state.available_servers),
+                    tuple((s.name, s.url) for s in self._state.available_servers),
                     self._state.selected_server_index,
                     self._state.server_url,
                     self._is_highlighted("selector-up"),
@@ -1119,7 +1134,7 @@ class SendspinUI:
         else:
             progress = self._cached_panel(
                 "progress",
-                (self._state.track_progress_ms, self._state.track_duration_ms, width),
+                (self._current_progress_ms(), self._state.track_duration_ms, width),
                 lambda: self._build_progress_bar(expand=True),
             )
 
@@ -1205,8 +1220,9 @@ class SendspinUI:
 
         # Visualizer: fill remaining terminal space
         if self._state.visualizer_enabled:
-            panel_height = self._measure_layout_height(layout)
-            remaining = self._console.height - panel_height
+            if self._state.panel_height is None:
+                self._state.panel_height = self._measure_layout_height(layout)
+            remaining = self._console.height - self._state.panel_height
             if remaining >= 3:
                 for row in self._build_visualizer_rows(remaining):
                     layout.add_row(row)
@@ -1255,19 +1271,6 @@ class SendspinUI:
 
     def set_playback_state(self, state: PlaybackStateType) -> None:
         """Update playback state."""
-        # When leaving PLAYING, capture interpolated progress so display doesn't jump
-        if (
-            self._state.playback_state == PlaybackStateType.PLAYING
-            and state != PlaybackStateType.PLAYING
-            and self._state.progress_updated_at > 0
-            and self._state.track_duration_ms
-        ):
-            elapsed_ms = (time.monotonic() - self._state.progress_updated_at) * 1000
-            interpolated = (self._state.track_progress_ms or 0) + int(elapsed_ms)
-            self._state.track_progress_ms = min(self._state.track_duration_ms, interpolated)
-            # Reset timestamp so resume starts fresh from captured position
-            self._state.progress_updated_at = time.monotonic()
-
         self._state.playback_state = state
         self.refresh()
 
@@ -1287,14 +1290,12 @@ class SendspinUI:
         """Update track progress."""
         self._state.track_progress_ms = progress_ms
         self._state.track_duration_ms = duration_ms
-        self._state.progress_updated_at = time.monotonic()
         self.refresh()
 
     def clear_progress(self) -> None:
-        """Clear track progress completely, preventing any interpolation."""
+        """Clear track progress completely."""
         self._state.track_progress_ms = None
         self._state.track_duration_ms = None
-        self._state.progress_updated_at = 0.0
         self.refresh()
 
     def set_volume(self, volume: int | None, *, muted: bool | None = None) -> None:
@@ -1360,6 +1361,11 @@ class SendspinUI:
             self._state.beat_state.clear()
             self._state.peak_state.clear()
             self._state.visualizer_types = frozenset()
+        self.refresh()
+
+    def set_track_position_source(self, position_ms: Callable[[], int | None] | None) -> None:
+        """Inject the callable that returns the current track position in milliseconds."""
+        self._state.track_position_ms = position_ms
         self.refresh()
 
     def set_server_clock(self, now_us: Callable[[], int] | None) -> None:

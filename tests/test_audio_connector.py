@@ -440,3 +440,96 @@ def test_stream_end_closes_stream_not_just_clears(monkeypatch) -> None:
 
     assert worker.stream_closed, "_on_stream_end must call close_stream(), not just clear()"
     assert not worker.cleared, "_on_stream_end must not call clear() separately"
+
+
+def test_external_volume_changes_apply_in_order_with_latest_last(tmp_path) -> None:
+    class _SlowFirstController(_FakeHookController):
+        def __init__(self, settings: ClientSettings) -> None:
+            super().__init__(settings)
+            self.release_first = asyncio.Event()
+            self.applied: list[int] = []
+
+        async def set_state(self, volume: int, *, muted: bool) -> None:
+            self.calls.append((volume, muted))
+            if len(self.calls) == 1:
+                await self.release_first.wait()
+            self.applied.append(volume)
+
+    async def exercise() -> None:
+        settings = ClientSettings(_settings_file=tmp_path / "settings.json")
+        controller = _SlowFirstController(settings)
+        handler = AudioStreamHandler(
+            audio_device=SimpleNamespace(index=0, name="Fake Device"),
+            volume_controller=controller,
+        )
+
+        handler.set_volume(30, muted=False)
+        handler.set_volume(40, muted=False)
+        handler.set_volume(50, muted=False)
+        controller.release_first.set()
+        await handler._external_volume_task
+
+        assert controller.applied == [30, 50]
+        assert handler.volume == 50
+
+    asyncio.run(exercise())
+
+
+def test_failed_external_volume_change_still_applies_newer_value(tmp_path) -> None:
+    class _FailFirstController(_FakeHookController):
+        def __init__(self, settings: ClientSettings) -> None:
+            super().__init__(settings)
+            self.release_first = asyncio.Event()
+
+        async def set_state(self, volume: int, *, muted: bool) -> None:
+            self.calls.append((volume, muted))
+            if len(self.calls) == 1:
+                await self.release_first.wait()
+                raise RuntimeError("hook failed")
+
+    async def exercise() -> None:
+        settings = ClientSettings(_settings_file=tmp_path / "settings.json")
+        controller = _FailFirstController(settings)
+        handler = AudioStreamHandler(
+            audio_device=SimpleNamespace(index=0, name="Fake Device"),
+            volume_controller=controller,
+        )
+
+        handler.set_volume(30, muted=False)
+        handler.set_volume(40, muted=False)
+        controller.release_first.set()
+        await handler._external_volume_task
+
+        assert controller.calls == [(30, False), (40, False)]
+        assert handler.volume == 40
+
+    asyncio.run(exercise())
+
+
+def test_shutdown_applies_queued_external_volume(tmp_path) -> None:
+    class _SlowFirstController(_FakeHookController):
+        def __init__(self, settings: ClientSettings) -> None:
+            super().__init__(settings)
+            self.release_first = asyncio.Event()
+
+        async def set_state(self, volume: int, *, muted: bool) -> None:
+            self.calls.append((volume, muted))
+            if len(self.calls) == 1:
+                await self.release_first.wait()
+
+    async def exercise() -> None:
+        settings = ClientSettings(_settings_file=tmp_path / "settings.json")
+        controller = _SlowFirstController(settings)
+        handler = AudioStreamHandler(
+            audio_device=SimpleNamespace(index=0, name="Fake Device"),
+            volume_controller=controller,
+        )
+
+        handler.set_volume(30, muted=False)
+        handler.set_volume(40, muted=False)
+        asyncio.get_running_loop().call_later(0.05, controller.release_first.set)
+        await handler.shutdown()
+
+        assert controller.calls == [(30, False), (40, False)]
+
+    asyncio.run(exercise())
