@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from aiosendspin.models.core import ServerCommandPayload
@@ -122,10 +123,16 @@ async def test_sine_frames_are_stamped_back_to_back() -> None:
 
 
 async def test_line_in_frames_carry_their_capture_time() -> None:
-    """Input blocks are stamped when the device delivers them, not when they are sent."""
+    """Input blocks are stamped with the time they reached the input, not when they are sent."""
     streamer, client = _make()
-    stamps = iter([1_000, 21_000])
+    stamps = iter([1_000, 51_000])
     client.now_us = lambda: next(stamps)  # type: ignore[method-assign]
+    times = iter(
+        [
+            SimpleNamespace(currentTime=5.0, inputBufferAdcTime=0.0),
+            SimpleNamespace(currentTime=5.05, inputBufferAdcTime=5.02),
+        ]
+    )
 
     class _FakeStream:
         def __init__(self, *, callback: Callable[..., None], **_kwargs: object) -> None:
@@ -133,7 +140,7 @@ async def test_line_in_frames_carry_their_capture_time() -> None:
 
         def __enter__(self) -> _FakeStream:
             for _ in range(2):
-                self._callback(b"\x01\x00" * 4, 2, None, None)
+                self._callback(b"\x01\x00" * 4, 2, next(times), None)
             return self
 
         def __exit__(self, *_exc: object) -> None:

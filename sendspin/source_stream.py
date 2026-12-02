@@ -14,7 +14,7 @@ import logging
 import math
 import struct
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from aiosendspin.models.player import SupportedAudioFormat
 from aiosendspin.models.types import AudioCodec, SignalState
@@ -201,11 +201,18 @@ class SourceStreamer:
             except asyncio.QueueFull:
                 logger.debug("Source capture queue full; dropping frame")
 
-        def _callback(indata: object, _frames: int, _time: object, status: object) -> None:
+        def _callback(indata: object, _frames: int, time_info: Any, status: object) -> None:
             if status:
                 logger.debug("Input stream status: %s", status)
             data = bytes(indata)  # type: ignore[call-overload]
-            loop.call_soon_threadsafe(_enqueue, data, self._client.now_us())
+            # Some host APIs leave the ADC time at 0.
+            age_s = (
+                time_info.currentTime - time_info.inputBufferAdcTime
+                if time_info.inputBufferAdcTime
+                else 0.0
+            )
+            capture_us = self._client.now_us() - round(age_s * 1_000_000)
+            loop.call_soon_threadsafe(_enqueue, data, capture_us)
 
         stream = sounddevice.RawInputStream(
             samplerate=cfg.sample_rate,
