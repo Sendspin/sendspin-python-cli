@@ -151,6 +151,29 @@ def detect_supported_audio_formats(
     return supported
 
 
+def _is_required_format(fmt: SupportedAudioFormat) -> bool:
+    """Return whether the Sendspin spec requires every server to produce this format."""
+    if fmt.sample_rate not in (44100, 48000) or fmt.channels not in (1, 2):
+        return False
+    if fmt.codec == AudioCodec.FLAC:
+        return fmt.bit_depth in (16, 24)
+    return fmt.codec == AudioCodec.PCM and fmt.bit_depth == 16
+
+
+def warn_if_no_required_format(formats: list[SupportedAudioFormat]) -> None:
+    """Log a warning when no format in the list is one every server must support."""
+    if any(_is_required_format(fmt) for fmt in formats):
+        return
+    logger.warning(
+        "None of the advertised audio formats (%s) is one every Sendspin server supports, "
+        "so some servers may send no audio. Every server supports flac at 16 or 24 bit "
+        "and pcm at 16 bit, at 44100 or 48000 Hz with 1 or 2 channels",
+        ", ".join(
+            f"{fmt.codec.value}:{fmt.sample_rate}:{fmt.bit_depth}:{fmt.channels}" for fmt in formats
+        ),
+    )
+
+
 def parse_audio_format(format_str: str) -> SupportedAudioFormat:
     """Parse an audio format string into a SupportedAudioFormat.
 
