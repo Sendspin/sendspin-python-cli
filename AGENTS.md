@@ -121,10 +121,10 @@ Daemon mode for headless operation (via `sendspin daemon` or deprecated `--headl
 
 ### `sendspin/serve/` (Server Mode Package, "Sendspin Party")
 Runs a Sendspin server that plays one audio file or URL in a loop to every client that connects. Responsibilities:
-- **`__init__.py`**: `run_server()` and `run_server_multi()`. Starts the server, streams the source into a group, prints the share URL and a QR code, and connects to `--client` URLs and Chromecasts
-- **`server.py`**: `SendspinPlayerServer`, an aiosendspin `SendspinServer` that also serves the web player at `/` and a listener count at `/api/status`. `PartyPairingStore` approves every client for unpaired playback, since anyone who opens the page may listen
+- **`__init__.py`**: `run_server()` starts the server, streams the source into a group, prints the share URL and a QR code, and connects to `--client` URLs, including Chromecasts (`cast://`). `run_server_multi()` hands `--workers` mode to the coordinator
+- **`server.py`**: `SendspinPlayerServer`, an aiosendspin `SendspinServer` that also serves the web player at `/` and a listener count at `/api/status`. `PartyPairingStore` approves every client for unpaired playback, since anyone who opens the page may listen. With `--allow-unencrypted`, `SendspinPlayerServer` uses aiosendspin's `InMemoryServerPairingStore` instead and approves encrypted clients only while they are connected
 - **`source.py`**: Decodes local files and URLs to PCM with PyAV (`av`)
-- **`coordinator.py`, `worker.py`, `ipc.py`**: `--workers N` mode. The coordinator decodes once and fans timestamped PCM out to worker processes on consecutive ports, which sit behind a reverse proxy
+- **`coordinator.py`, `worker.py`, `ipc.py`**: `--workers N` mode. The coordinator decodes once and fans timestamped PCM out to worker processes on consecutive ports, for the user to put behind a reverse proxy
 - **`chromecast.py`**: Casts the Sendspin receiver app to a Chromecast and points it at this server (optional `cast` extra)
 - **`web/`**: `index.html`, `app.js` and `styles.css` for the browser player. `app.js` loads `@sendspin/sendspin-js` from a CDN at a pinned version, which must speak the same protocol version as the pinned aiosendspin, including encryption
 
@@ -150,7 +150,7 @@ Package entry point, exports `main` from `cli.py`.
 
 - **aiosendspin**: Async Sendspin protocol library. The players use its client, and serve mode uses its server
 - **sendspin-js**: Browser Sendspin player used by the serve web player, loaded from a CDN in `serve/web/app.js`
-- **av** (PyAV): Decodes serve mode's audio sources
+- **av** (PyAV): Decodes FLAC streams for the players and serve mode's audio sources
 - **sounddevice**: PortAudio wrapper for audio I/O
 - **rich**: Terminal UI rendering
 - **readchar**: Cross-platform keyboard input
