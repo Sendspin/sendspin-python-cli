@@ -651,7 +651,7 @@ elements.listenToggleBtn.addEventListener("click", async () => {
 });
 
 const sdkImport = import(
-  "https://cdn.jsdelivr.net/npm/@sendspin/sendspin-js@6.0.0/+esm",
+  "https://cdn.jsdelivr.net/npm/@sendspin/sendspin-js@6.1.0/+esm",
 );
 
 // QR Code generation (using qrcode-generator loaded via script tag)
