@@ -23,32 +23,6 @@ logger = logging.getLogger(__name__)
 SAVE_DEBOUNCE_SECONDS = 60.0
 
 
-async def get_client_security(
-    settings: BaseSettings,
-) -> tuple[Identity, FileClientPairingStore]:
-    """Load or create the identity and pairing store beside a settings file."""
-    assert settings._settings_file is not None
-    directory = settings._settings_file.parent
-    suffix = settings._settings_file.stem.removeprefix("settings-")
-    identity_file = directory / f"identity-{suffix}.key"
-
-    def load_identity() -> Identity:
-        try:
-            private_bytes = b64url_decode(identity_file.read_text())
-            return Identity.from_private_bytes(private_bytes)
-        except FileNotFoundError:
-            identity = Identity.generate()
-            directory.mkdir(parents=True, exist_ok=True)
-            fd = os.open(identity_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(fd, "w", encoding="ascii") as file:
-                file.write(identity.private_b64u)
-            return identity
-
-    identity = await asyncio.to_thread(load_identity)
-    pairing_store = await FileClientPairingStore.open(directory / f"pairing-{suffix}.json")
-    return identity, pairing_store
-
-
 @dataclass
 class BaseSettings:
     """Base class for settings with persistence support.
@@ -341,7 +315,6 @@ class ServeSettings(BaseSettings):
 class SourceSettings(BaseSettings):
     """Settings for source mode (capturing a local input into Sendspin)."""
 
-    client_id: str | None = None
     last_server_url: str | None = None
     source_input: str = "linein"
     source_device: str | None = None
@@ -354,7 +327,6 @@ class SourceSettings(BaseSettings):
         *,
         name: str | None = None,
         log_level: str | None = None,
-        client_id: str | None = None,
         last_server_url: str | None = None,
         source_input: str | None = None,
         source_device: str | None = None,
@@ -367,7 +339,6 @@ class SourceSettings(BaseSettings):
             {
                 "name": name,
                 "log_level": log_level,
-                "client_id": client_id,
                 "last_server_url": last_server_url,
                 "source_input": source_input,
                 "source_device": source_device,
@@ -389,7 +360,6 @@ class SourceSettings(BaseSettings):
             data = json.loads(self._settings_file.read_text())
             self.name = data.get("name")
             self.log_level = data.get("log_level")
-            self.client_id = data.get("client_id")
             self.last_server_url = data.get("last_server_url")
             self.source_input = data.get("source_input", "linein")
             self.source_device = data.get("source_device")
@@ -485,7 +455,7 @@ def _load_identity(path: Path, settings_path: Path) -> Identity:
 
 
 async def get_client_identity(
-    mode: Literal["tui", "daemon"], config_dir: str | None = None
+    mode: Literal["tui", "daemon", "source"], config_dir: str | None = None
 ) -> Identity:
     """Load this client's persistent Noise identity, generating one on first run.
 
@@ -501,7 +471,7 @@ async def get_client_identity(
 
 
 async def get_client_pairing_store(
-    mode: Literal["tui", "daemon"], config_dir: str | None = None
+    mode: Literal["tui", "daemon", "source"], config_dir: str | None = None
 ) -> FileClientPairingStore:
     """Open this client's persistent pairing-record store, seeding one on first run."""
     path = _config_path(config_dir) / f"pairing-store-{mode}.json"

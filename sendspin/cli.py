@@ -372,9 +372,6 @@ def _add_source_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentP
     )
     source_parser.add_argument("--name", default=None, help="Friendly name for this source client")
     source_parser.add_argument(
-        "--id", default=None, help="Unique identifier for this source client"
-    )
-    source_parser.add_argument(
         "--input",
         dest="source_input",
         choices=["sine", "linein"],
@@ -932,7 +929,7 @@ async def _run_source_mode(args: argparse.Namespace) -> int:
     )
     from aiosendspin.models.types import AudioCodec, Roles
 
-    from sendspin.settings import get_client_security, get_source_settings
+    from sendspin.settings import get_source_settings
     from sendspin.source_stream import SourceStreamConfig, SourceStreamer
 
     settings = await get_source_settings(args.settings_dir)
@@ -958,9 +955,9 @@ async def _run_source_mode(args: argparse.Namespace) -> int:
             return 1
         print(f"Using discovered server: {url}")
 
-    client_name = _resolve_client_name(args.name)
-    identity, pairing_store = await get_client_security(settings)
-    client_id = identity.peer_id
+    client_name = _resolve_client_name(args.name or settings.name)
+    identity = await get_client_identity("source", args.settings_dir)
+    pairing_store = await get_client_pairing_store("source", args.settings_dir)
     codec = AudioCodec(codec_str)
 
     config = SourceStreamConfig(
@@ -999,8 +996,7 @@ async def _run_source_mode(args: argparse.Namespace) -> int:
     client.add_server_command_listener(streamer.handle_source_command)
 
     settings.update(
-        client_id=client_id,
-        name=client_name,
+        name=args.name,
         last_server_url=url,
         source_input=input_kind,
         source_device=device,
@@ -1009,7 +1005,7 @@ async def _run_source_mode(args: argparse.Namespace) -> int:
         source_channels=channels,
     )
 
-    LOGGER.info("Source client '%s' -> %s (%s, %s)", client_id, url, input_kind, codec.value)
+    LOGGER.info("Source client '%s' -> %s (%s, %s)", identity.peer_id, url, input_kind, codec.value)
     capture_task = asyncio.create_task(streamer.run())
     connection_task = asyncio.create_task(_source_connection_loop(client, url, streamer))
     try:
