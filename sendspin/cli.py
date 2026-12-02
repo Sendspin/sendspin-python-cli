@@ -941,6 +941,12 @@ async def _run_source_mode(args: argparse.Namespace) -> int:
     # A device implies real line-in capture unless the user asked for the sine tone.
     if device is not None and args.source_input is None:
         input_kind = "linein"
+    if channels is None:
+        channels = 2
+        if input_kind == "linein":
+            from sendspin.audio_devices import resolve_input_device
+
+            channels = min(channels, resolve_input_device(device).input_channels)
 
     if url is None:
         LOGGER.info("No --url given; discovering servers...")
@@ -994,7 +1000,7 @@ async def _run_source_mode(args: argparse.Namespace) -> int:
         source_device=device,
         source_codec=codec_str,
         source_sample_rate=sample_rate,
-        source_channels=channels,
+        source_channels=args.source_channels,
     )
 
     LOGGER.info("Source client '%s' -> %s (%s, %s)", identity.peer_id, url, input_kind, codec.value)

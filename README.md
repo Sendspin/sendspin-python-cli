@@ -382,7 +382,7 @@ Key options:
 - `--input {linein,sine}` — capture from a real input device, or generate a sine test tone. Defaults to `linein`; passing `--device` implies `linein`.
 - `--device` — input device index, name, or raw ALSA PCM name (see `audio-devices inputs`; raw ALSA capture requires `arecord`).
 - `--codec {pcm,opus,flac}` — codec used to encode captured audio before sending (default `pcm`). Capture is 16-bit.
-- `--sample-rate` / `--channels` — capture format (default 48000 Hz, 2 channels).
+- `--sample-rate` / `--channels` — capture format (default 48000 Hz, 2 channels, or 1 for a mono input).
 - `--signal-threshold-db`: input level (dBFS RMS) above which the source tells the server it has a signal (default -50). The sine tone always has one.
 
 The **server** decides when a source streams: a source stays idle until the server

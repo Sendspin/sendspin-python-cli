@@ -320,7 +320,7 @@ class SourceSettings(BaseSettings):
     source_device: str | None = None
     source_codec: str = "pcm"
     source_sample_rate: int = 48000
-    source_channels: int = 2
+    source_channels: int | None = None
 
     def update(
         self,
@@ -365,7 +365,7 @@ class SourceSettings(BaseSettings):
             self.source_device = data.get("source_device")
             self.source_codec = data.get("source_codec", "pcm")
             self.source_sample_rate = data.get("source_sample_rate", 48000)
-            self.source_channels = data.get("source_channels", 2)
+            self.source_channels = data.get("source_channels")
             logger.info("Loaded settings from %s", self._settings_file)
         except (json.JSONDecodeError, OSError) as e:
             logger.warning("Failed to load settings from %s: %s", self._settings_file, e)
