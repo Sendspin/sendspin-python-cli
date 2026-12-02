@@ -6,7 +6,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from aiosendspin.models.types import PlayerCommand
+from aiosendspin.models.player import SupportedAudioFormat
+from aiosendspin.models.types import AudioCodec, PlayerCommand
 from aiosendspin.noise import Identity, InMemoryClientPairingStore
 
 from sendspin.daemon.daemon import DaemonArgs, SendspinDaemon
@@ -191,3 +192,36 @@ def test_last_playback_server_is_seeded_from_settings(
         return await store.get_last_playback_server_id()
 
     assert asyncio.run(run()) == expected
+
+
+_FLAC_96K = SupportedAudioFormat(codec=AudioCodec.FLAC, channels=2, sample_rate=96000, bit_depth=24)
+_PCM_48K = SupportedAudioFormat(codec=AudioCodec.PCM, channels=2, sample_rate=48000, bit_depth=16)
+_PCM_44K = SupportedAudioFormat(codec=AudioCodec.PCM, channels=2, sample_rate=44100, bit_depth=16)
+
+
+@pytest.mark.parametrize(
+    ("force", "expected"),
+    [(True, [_PCM_48K]), (False, [_PCM_48K, _FLAC_96K, _PCM_44K])],
+)
+def test_create_client_advertises_preferred_format(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    force: bool,
+    expected: list[SupportedAudioFormat],
+) -> None:
+    daemon = _make_daemon(tmp_path, settings_volume=25, settings_muted=False)
+    daemon._args.preferred_format = _PCM_48K
+    daemon._args.force_preferred_format = force
+    daemon._audio_handler = _FakeAudioHandler(volume=25, muted=False)
+    monkeypatch.setattr(
+        "sendspin.daemon.daemon.detect_supported_audio_formats",
+        lambda _device: [_FLAC_96K, _PCM_48K, _PCM_44K],
+    )
+    created: dict[str, object] = {}
+    monkeypatch.setattr(
+        "sendspin.daemon.daemon.SendspinClient", lambda **kwargs: created.update(kwargs)
+    )
+
+    daemon._create_client()
+
+    assert created["player_support"].supported_formats == expected
