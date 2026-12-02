@@ -183,16 +183,19 @@ class SourceStreamer:
         else:
             device_id = None
         loop = asyncio.get_running_loop()
-        queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=32)
+        queue: asyncio.Queue[tuple[bytes, int]] = asyncio.Queue(maxsize=32)
+
+        def _enqueue(data: bytes, capture_us: int) -> None:
+            try:
+                queue.put_nowait((data, capture_us))
+            except asyncio.QueueFull:
+                logger.debug("Source capture queue full; dropping frame")
 
         def _callback(indata: object, _frames: int, _time: object, status: object) -> None:
             if status:
                 logger.debug("Input stream status: %s", status)
             data = bytes(indata)  # type: ignore[call-overload]
-            try:
-                loop.call_soon_threadsafe(queue.put_nowait, data)
-            except asyncio.QueueFull:
-                logger.debug("Source capture queue full; dropping frame")
+            loop.call_soon_threadsafe(_enqueue, data, self._client.now_us())
 
         stream = sounddevice.RawInputStream(
             samplerate=cfg.sample_rate,
@@ -210,8 +213,8 @@ class SourceStreamer:
                 cfg.channels,
             )
             while True:
-                data = await queue.get()
-                await self._send_frame(data)
+                data, capture_us = await queue.get()
+                await self._send_frame(data, capture_us)
 
     async def _stream_alsa(self, device: str) -> None:
         """Capture a raw ALSA PCM directly with arecord."""

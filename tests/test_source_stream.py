@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from unittest.mock import AsyncMock, patch
 
 from aiosendspin.models.core import ServerCommandPayload
@@ -119,6 +120,34 @@ async def test_sine_frames_are_stamped_back_to_back() -> None:
 
     stamps = client.capture.timestamps[:5]
     assert [b - a for a, b in zip(stamps, stamps[1:])] == [20_000] * 4  # type: ignore[operator]
+
+
+async def test_line_in_frames_carry_their_capture_time() -> None:
+    """Input blocks are stamped when the device delivers them, not when they are sent."""
+    streamer, client = _make()
+    stamps = iter([1_000, 21_000])
+    client.now_us = lambda: next(stamps)  # type: ignore[method-assign]
+
+    class _FakeStream:
+        def __init__(self, *, callback: Callable[..., None], **_kwargs: object) -> None:
+            self._callback = callback
+
+        def __enter__(self) -> _FakeStream:
+            for _ in range(2):
+                self._callback(b"\x01\x00" * 4, 2, None, None)
+            return self
+
+        def __exit__(self, *_exc: object) -> None:
+            return None
+
+    await streamer._begin_stream()  # noqa: SLF001
+    with patch("sounddevice.RawInputStream", _FakeStream):
+        task = asyncio.create_task(streamer._stream_linein())  # noqa: SLF001
+        while len(client.capture.frames) < 2:
+            await asyncio.sleep(0)
+        task.cancel()
+
+    assert client.capture.timestamps == [1_000, 21_000]
 
 
 async def test_reports_signal_changes() -> None:
