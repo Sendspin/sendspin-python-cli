@@ -32,6 +32,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _SINE_AMPLITUDE = 0.3
+_SINE_HZ = 440.0
+_FRAME_MS = 20
 
 
 @dataclass(slots=True)
@@ -43,14 +45,12 @@ class SourceStreamConfig:
     device: str | None
     sample_rate: int
     channels: int
-    frame_ms: int
-    sine_hz: float
     signal_threshold_db: float
 
     @property
     def samples_per_frame(self) -> int:
         """Number of samples per captured frame."""
-        return max(1, self.sample_rate * self.frame_ms // 1000)
+        return max(1, self.sample_rate * _FRAME_MS // 1000)
 
 
 class SourceStreamer:
@@ -154,7 +154,7 @@ class SourceStreamer:
         cfg = self._config
         samples = cfg.samples_per_frame
         phase = 0.0
-        increment = 2 * math.pi * cfg.sine_hz / cfg.sample_rate
+        increment = 2 * math.pi * _SINE_HZ / cfg.sample_rate
         start_us = self._client.now_us()
         sent = 0
         while True:

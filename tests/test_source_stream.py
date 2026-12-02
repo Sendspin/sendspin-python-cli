@@ -68,8 +68,6 @@ def _config(*, codec: AudioCodec = AudioCodec.PCM) -> SourceStreamConfig:
         device=None,
         sample_rate=48000,
         channels=2,
-        frame_ms=20,
-        sine_hz=440.0,
         signal_threshold_db=-50.0,
     )
 

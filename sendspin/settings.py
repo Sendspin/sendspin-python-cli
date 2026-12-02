@@ -319,40 +319,14 @@ class ServeSettings(BaseSettings):
 class SourceSettings(BaseSettings):
     """Settings for source mode (capturing a local input into Sendspin)."""
 
-    last_server_url: str | None = None
-    source_input: str = "linein"
-    source_device: str | None = None
-    source_codec: str = "pcm"
-    source_sample_rate: int = 48000
-    source_channels: int | None = None
-
-    def update(
-        self,
-        *,
-        name: str | None = None,
-        log_level: str | None = None,
-        last_server_url: str | None = None,
-        source_input: str | None = None,
-        source_device: str | None = None,
-        source_codec: str | None = None,
-        source_sample_rate: int | None = None,
-        source_channels: int | None = None,
-    ) -> None:
-        """Update settings fields. Only changed fields trigger a save."""
-        changed = self._update_fields(
-            {
-                "name": name,
-                "log_level": log_level,
-                "last_server_url": last_server_url,
-                "source_input": source_input,
-                "source_device": source_device,
-                "source_codec": source_codec,
-                "source_sample_rate": source_sample_rate,
-                "source_channels": source_channels,
-            }
-        )
-        if changed:
-            self._schedule_save()
+    url: str | None = None
+    input: str | None = None
+    audio_device: str | None = None
+    codec: str | None = None
+    sample_rate: int | None = None
+    channels: int | None = None
+    signal_threshold: int | None = None
+    interface: str | None = None
 
     def _load(self) -> bool:
         """Load settings from the settings file (blocking I/O)."""
@@ -364,12 +338,15 @@ class SourceSettings(BaseSettings):
             data = json.loads(self._settings_file.read_text())
             self.name = data.get("name")
             self.log_level = data.get("log_level")
-            self.last_server_url = data.get("last_server_url")
-            self.source_input = data.get("source_input", "linein")
-            self.source_device = data.get("source_device")
-            self.source_codec = data.get("source_codec", "pcm")
-            self.source_sample_rate = data.get("source_sample_rate", 48000)
-            self.source_channels = data.get("source_channels")
+            self.listen_port = data.get("listen_port")
+            self.url = data.get("url")
+            self.input = data.get("input")
+            self.audio_device = data.get("audio_device")
+            self.codec = data.get("codec")
+            self.sample_rate = data.get("sample_rate")
+            self.channels = data.get("channels")
+            self.signal_threshold = data.get("signal_threshold")
+            self.interface = data.get("interface")
             logger.info("Loaded settings from %s", self._settings_file)
         except (json.JSONDecodeError, OSError) as e:
             logger.warning("Failed to load settings from %s: %s", self._settings_file, e)

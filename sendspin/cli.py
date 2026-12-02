@@ -35,12 +35,10 @@ from sendspin.settings import (
 from sendspin.volume_controller import VolumeController
 
 if TYPE_CHECKING:
-    from aiosendspin.client import SendspinClient
     from aiosendspin.models.player import SupportedAudioFormat
     from aiosendspin.noise import ClientPairingStore, Identity
 
     from sendspin.audio_devices import AudioDevice
-    from sendspin.source_stream import SourceStreamer
 
 LOGGER = logging.getLogger(__name__)
 
@@ -197,7 +195,9 @@ def list_input_devices() -> None:
                 print(f"       {description}")
     if devices:
         default = next((d for d in devices if d.is_default), devices[0])
-        print(f"\nTo capture from an input device:\n  sendspin source --device {default.index}")
+        print(
+            f"\nTo capture from an input device:\n  sendspin source --audio-device {default.index}"
+        )
 
 
 def _add_player_runtime_options(target: ArgumentTarget, *, suppress_defaults: bool = False) -> None:
@@ -361,6 +361,13 @@ def _add_player_actions(target: ArgumentTarget, *, suppress_defaults: bool = Fal
     )
 
 
+def _signal_threshold(value: str) -> int:
+    threshold = int(value)
+    if not -90 <= threshold <= -1:
+        raise argparse.ArgumentTypeError("must be from -90 to -1")
+    return threshold
+
+
 def _add_source_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """Add the ``source`` app parser (capture a local input into Sendspin)."""
     source_parser = subparsers.add_parser(
@@ -376,7 +383,25 @@ def _add_source_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentP
     source_parser.add_argument(
         "--url",
         default=None,
-        help="WebSocket URL of the server. If omitted, the first discovered server is used.",
+        help=(
+            "WebSocket URL of the Sendspin server to connect to. "
+            "If omitted, listen for incoming server connections via mDNS."
+        ),
+    )
+    source_parser.add_argument(
+        "--port",
+        type=int,
+        default=None,
+        dest="listen_port",
+        help="Port to listen on for incoming server connections (default: 8929)",
+    )
+    source_parser.add_argument(
+        "--interface",
+        default=None,
+        help=(
+            "IP address of the network interface to listen on for incoming server "
+            "connections and to advertise via mDNS"
+        ),
     )
     source_parser.add_argument("--name", default=None, help="Friendly name for this source client")
     source_parser.add_argument(
@@ -387,11 +412,11 @@ def _add_source_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentP
         help="Capture source: 'linein' (real input device) or 'sine' (test tone)",
     )
     source_parser.add_argument(
-        "--device",
+        "--audio-device",
         dest="source_device",
         default=None,
         help=(
-            "Input device index, name, or raw ALSA device name "
+            "Audio input device by index, name prefix, or raw ALSA device name "
             "(see 'sendspin audio-devices inputs')"
         ),
     )
@@ -413,21 +438,14 @@ def _add_source_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentP
         "--channels", dest="source_channels", type=int, default=None, help="Capture channel count"
     )
     source_parser.add_argument(
-        "--frame-ms", dest="source_frame_ms", type=int, default=20, help="Capture frame size in ms"
-    )
-    source_parser.add_argument(
-        "--sine-hz",
-        dest="source_sine_hz",
-        type=float,
-        default=440.0,
-        help="Sine test-tone frequency",
-    )
-    source_parser.add_argument(
-        "--signal-threshold-db",
-        dest="source_signal_threshold_db",
-        type=float,
-        default=-50.0,
-        help="Input level (dBFS RMS) above which the source reports a signal to the server",
+        "--signal-threshold",
+        dest="source_signal_threshold",
+        type=_signal_threshold,
+        default=None,
+        help=(
+            "Input level in dBFS, from -90 to -1, above which the source tells the server "
+            "it has a signal (default: -50)"
+        ),
     )
     source_parser.add_argument(
         "--settings-dir",
@@ -892,44 +910,6 @@ async def _run_serve_mode(args: argparse.Namespace) -> int:
     return await run_server(serve_config)
 
 
-async def _discover_first_server_url() -> str | None:
-    """Discover Sendspin servers and return the first URL, or None if none found."""
-    from sendspin.discovery import discover_servers
-
-    servers = await discover_servers(discovery_time=3.0)
-    if not servers:
-        return None
-    return servers[0].url
-
-
-async def _source_connection_loop(
-    client: SendspinClient,
-    url: str,
-    streamer: SourceStreamer,
-) -> None:
-    """Connect to the server with reconnect, resetting streaming on each drop."""
-    from aiohttp import ClientError
-
-    error_backoff = 1.0
-    max_backoff = 300.0
-    while True:
-        try:
-            await client.connect(url)
-            error_backoff = 1.0
-            disconnect_event: asyncio.Event = asyncio.Event()
-            unsubscribe = client.add_disconnect_listener(disconnect_event.set)
-            await disconnect_event.wait()
-            unsubscribe()
-            await streamer.reset()
-            LOGGER.info("Disconnected from server; reconnecting to %s", url)
-        except (TimeoutError, OSError, ClientError) as e:
-            LOGGER.warning(
-                "Connection error (%s), retrying in %.0fs", type(e).__name__, error_backoff
-            )
-            await asyncio.sleep(error_backoff)
-            error_backoff = min(error_backoff * 2, max_backoff)
-
-
 async def _run_source_mode(args: argparse.Namespace) -> int:
     """Run as a source client: capture a local input and stream it to a server."""
     from aiosendspin.client import SendspinClient as _SendspinClient
@@ -940,37 +920,32 @@ async def _run_source_mode(args: argparse.Namespace) -> int:
     )
     from aiosendspin.models.types import AudioCodec, Roles
 
+    from sendspin.connections import ClientConnections
     from sendspin.settings import get_source_settings
     from sendspin.source_stream import SourceStreamConfig, SourceStreamer
 
     settings = await get_source_settings(args.settings_dir)
 
-    url = args.url or settings.last_server_url
-    input_kind = args.source_input or settings.source_input
-    device = args.source_device or settings.source_device
-    codec_str = args.source_codec or settings.source_codec
-    sample_rate = args.source_sample_rate or settings.source_sample_rate
-    channels = args.source_channels or settings.source_channels
+    url = args.url or settings.url
+    device = args.source_device or settings.audio_device
+    # A device implies real line-in capture unless the user asked for the sine tone.
+    input_kind = args.source_input or settings.input or "linein"
+    if args.source_device is not None and args.source_input is None:
+        input_kind = "linein"
+    codec_str = args.source_codec or settings.codec or "pcm"
+    sample_rate = args.source_sample_rate or settings.sample_rate or 48000
+    channels = args.source_channels or settings.channels
+    signal_threshold = args.source_signal_threshold or settings.signal_threshold or -50
+    listen_port = args.listen_port or settings.listen_port or 8929
+    interface = args.interface or settings.interface
     log_level = args.log_level or settings.log_level or "INFO"
     logging.basicConfig(level=getattr(logging, log_level))
-
-    # A device implies real line-in capture unless the user asked for the sine tone.
-    if device is not None and args.source_input is None:
-        input_kind = "linein"
     if channels is None:
         channels = 2
         if input_kind == "linein":
             from sendspin.audio_devices import resolve_input_device
 
             channels = min(channels, resolve_input_device(device).input_channels)
-
-    if url is None:
-        LOGGER.info("No --url given; discovering servers...")
-        url = await _discover_first_server_url()
-        if url is None:
-            print("No Sendspin server found. Provide --url or start a server.")
-            return 1
-        print(f"Using discovered server: {url}")
 
     client_name = _resolve_client_name(args.name or settings.name)
     identity = await get_client_identity("source", args.settings_dir)
@@ -983,9 +958,7 @@ async def _run_source_mode(args: argparse.Namespace) -> int:
         device=device,
         sample_rate=sample_rate,
         channels=channels,
-        frame_ms=args.source_frame_ms,
-        sine_hz=args.source_sine_hz,
-        signal_threshold_db=args.source_signal_threshold_db,
+        signal_threshold_db=signal_threshold,
     )
     # The capture format is announced per stream in client_stream/start; there is
     # no format negotiation in client/hello.
@@ -1009,19 +982,16 @@ async def _run_source_mode(args: argparse.Namespace) -> int:
     streamer = SourceStreamer(client, config)
     client.add_server_command_listener(streamer.handle_source_command)
 
-    settings.update(
-        name=args.name,
-        last_server_url=url,
-        source_input=input_kind,
-        source_device=device,
-        source_codec=codec_str,
-        source_sample_rate=sample_rate,
-        source_channels=args.source_channels,
-    )
-
-    LOGGER.info("Source client '%s' -> %s (%s, %s)", identity.peer_id, url, input_kind, codec.value)
+    LOGGER.info("Source client '%s' (%s, %s)", identity.peer_id, input_kind, codec.value)
+    connections = ClientConnections(client, streamer.reset)
     capture_task = asyncio.create_task(streamer.run())
-    connection_task = asyncio.create_task(_source_connection_loop(client, url, streamer))
+    connection_task = asyncio.create_task(
+        connections.dial(url)
+        if url is not None
+        else connections.listen(
+            port=listen_port, client_name=client_name, host=interface or "0.0.0.0"
+        )
+    )
     try:
         done, _ = await asyncio.wait(
             {capture_task, connection_task}, return_when=asyncio.FIRST_COMPLETED
@@ -1033,7 +1003,6 @@ async def _run_source_mode(args: argparse.Namespace) -> int:
             task.cancel()
         await asyncio.gather(capture_task, connection_task, return_exceptions=True)
         await client.disconnect()
-        await settings.flush()
     return 0
 
 
