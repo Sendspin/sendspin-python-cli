@@ -1271,20 +1271,22 @@ class AudioPlayer:
 
         # Start stream once we have enough buffer to avoid immediate underflow
         if (
-            not self._stream_started
-            and self._stream is not None
-            and (
-                self._queued_duration_us >= self._MIN_BUFFER_DURATION_US
-                or self._queue.qsize() >= self._MIN_CHUNKS_TO_START
-            )
+            self._queued_duration_us >= self._MIN_BUFFER_DURATION_US
+            or self._queue.qsize() >= self._MIN_CHUNKS_TO_START
         ):
-            self._stream_started = True
-            self._stream_executor.submit(self._call_stream, self._stream.start)
-            logger.info(
-                "Stream STARTED: %d chunks, %.2f seconds buffered",
-                self._queue.qsize(),
-                self._queued_duration_us / 1_000_000,
-            )
+            self.start_output()
+
+    def start_output(self) -> None:
+        """Start the output stream when audio is queued, even below the startup buffer."""
+        if self._stream_started or self._stream is None or self._queue.empty():
+            return
+        self._stream_started = True
+        self._stream_executor.submit(self._call_stream, self._stream.start)
+        logger.info(
+            "Stream STARTED: %d chunks, %.2f seconds buffered",
+            self._queue.qsize(),
+            self._queued_duration_us / 1_000_000,
+        )
 
     def _close_stream(self) -> None:
         """Close the audio output stream."""

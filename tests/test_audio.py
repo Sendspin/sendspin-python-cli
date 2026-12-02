@@ -127,3 +127,16 @@ def test_set_format_waits_for_close_after_stream_end(monkeypatch) -> None:
     player.set_format(_pcm_format(96_000), device=device)
 
     assert rates_at_stop == [44_100, 44_100]
+
+
+def test_start_output_starts_stream_below_startup_buffer(monkeypatch) -> None:
+    monkeypatch.setattr(sendspin.audio.sounddevice, "RawOutputStream", _FakeOutputStream)
+    player = AudioPlayer(lambda ts: ts, lambda ts: ts, now_us=lambda: 0)
+    player.set_format(_pcm_format(48_000), device=SimpleNamespace(device_id=None))
+    player.submit(1_000_000, b"\x00" * 4 * 480)
+    stream = player._stream  # noqa: SLF001
+
+    player.start_output()
+    player._stream_executor.shutdown(wait=True)  # noqa: SLF001
+
+    assert stream.started

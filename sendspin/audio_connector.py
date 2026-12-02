@@ -222,6 +222,7 @@ class _AudioSyncWorker:
                 # Format changed: drain old-format audio before switching
                 # to prevent pitch shift from old PCM played at new sample rate.
                 buffered_chunks: list[_ChunkWorkItem] = [chunk_item]
+                player.start_output()
                 drained = player.is_drained()
                 deadline = time.monotonic() + 60.0
                 close_requested = False
