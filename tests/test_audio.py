@@ -1,7 +1,12 @@
 from __future__ import annotations
 
+import time
 from types import SimpleNamespace
 
+from aiosendspin.client import AudioFormat, PCMFormat
+from aiosendspin.models.types import AudioCodec
+
+import sendspin.audio
 from sendspin.audio import AudioPlayer, PlaybackState, _QueuedChunk
 
 
@@ -61,3 +66,64 @@ def test_sync_correction_waits_for_startup_grace_period() -> None:
 
     assert player._drop_every_n_frames == 0  # noqa: SLF001
     assert player._insert_every_n_frames == 0  # noqa: SLF001
+
+
+class _FakeOutputStream:
+    def __init__(self, **_: object) -> None:
+        self.latency = 0.05
+        self.started = False
+
+    def start(self) -> None:
+        self.started = True
+
+    def stop(self) -> None:
+        return
+
+    def close(self) -> None:
+        return
+
+
+def _pcm_format(sample_rate: int) -> AudioFormat:
+    return AudioFormat(AudioCodec.PCM, PCMFormat(sample_rate, 2, 16))
+
+
+def _record_rates_at_stop(player: AudioPlayer) -> list[int]:
+    """Make the current stream's stop slow and record the player's sample rate when it runs."""
+    rates: list[int] = []
+
+    def stop() -> None:
+        time.sleep(0.02)
+        rates.append(player._format.sample_rate)  # noqa: SLF001
+
+    player._stream.stop = stop  # noqa: SLF001
+    return rates
+
+
+def test_set_format_stops_old_stream_and_schedules_a_fresh_start(monkeypatch) -> None:
+    monkeypatch.setattr(sendspin.audio.sounddevice, "RawOutputStream", _FakeOutputStream)
+    device = SimpleNamespace(device_id=None)
+    player = AudioPlayer(lambda ts: ts, lambda ts: ts, now_us=lambda: 0)
+    player.set_format(_pcm_format(44_100), device=device)
+    rates_at_stop = _record_rates_at_stop(player)
+    player._playback_state = PlaybackState.PLAYING  # noqa: SLF001
+    player._scheduled_start_loop_time_us = 1_000  # noqa: SLF001
+
+    player.set_format(_pcm_format(96_000), device=device)
+    assert rates_at_stop == [44_100]
+    player.submit(5_000_000, b"\x00" * 4 * 960)
+
+    assert player._playback_state == PlaybackState.WAITING_FOR_START  # noqa: SLF001
+    assert player._first_server_timestamp_us == 5_000_000  # noqa: SLF001
+
+
+def test_set_format_waits_for_close_after_stream_end(monkeypatch) -> None:
+    monkeypatch.setattr(sendspin.audio.sounddevice, "RawOutputStream", _FakeOutputStream)
+    device = SimpleNamespace(device_id=None)
+    player = AudioPlayer(lambda ts: ts, lambda ts: ts, now_us=lambda: 0)
+    player.set_format(_pcm_format(44_100), device=device)
+    rates_at_stop = _record_rates_at_stop(player)
+
+    player.close_stream()
+    player.set_format(_pcm_format(96_000), device=device)
+
+    assert rates_at_stop == [44_100, 44_100]

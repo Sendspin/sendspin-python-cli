@@ -262,12 +262,12 @@ class AudioPlayer:
             device: Audio device to use.
         """
         pcm_format = audio_format.pcm_format
-        self._format = pcm_format
         self._close_stream()
-
-        # Reset state on format change
-        self._stream_started = False
-        self._first_real_chunk = True
+        # Wait for queued stream operations, so no old callback runs against the reset below.
+        self._stream_executor.submit(lambda: None).result()
+        # The new stream has its own DAC timing, so schedule its start like a fresh stream.
+        self.clear()
+        self._format = pcm_format
 
         # Low latency settings for accurate playback (chunks arrive 5+ seconds early)
         self._stream = sounddevice.RawOutputStream(
