@@ -56,7 +56,7 @@ class ClientConnections:
                 if uptime < STABLE_CONNECTION_S:
                     logger.warning(
                         "Connection closed %.1fs after connecting, retrying in %.0fs. "
-                        "Another player with the same client id may be connected.",
+                        "Another client with the same client id may be connected.",
                         uptime,
                         error_backoff,
                     )
