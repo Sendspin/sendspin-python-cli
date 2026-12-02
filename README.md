@@ -403,7 +403,10 @@ Some PortAudio builds, like `libportaudio2` on Ubuntu 26.04 and 26.10, fail to s
 
 ```bash
 sudo apt-get install pipewire-pulse
+systemctl --user start pipewire-pulse.socket
 ```
+
+Run the second command as the user that runs Sendspin, or log in again instead.
 
 The [systemd installer](#install-as-daemon-systemd-linux) offers to install `pipewire-pulse` on apt-based systems that need it, and enables lingering for the daemon user, so the sound server starts at boot without a login.
 
