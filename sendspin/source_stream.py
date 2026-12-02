@@ -34,6 +34,9 @@ logger = logging.getLogger(__name__)
 _SINE_AMPLITUDE = 0.3
 _SINE_HZ = 440.0
 _FRAME_MS = 20
+# Input above the threshold this long counts as a signal, below it this long as none.
+_SIGNAL_ATTACK_US = 500_000
+_SIGNAL_RELEASE_US = 5_000_000
 
 
 @dataclass(slots=True)
@@ -62,6 +65,9 @@ class SourceStreamer:
         self._config = config
         self._streaming = asyncio.Event()
         self._capture: SourceCapture | None = None
+        self._signal = SignalState.ABSENT
+        self._above_us = 0
+        self._below_us = 0
         self._last_signal: SignalState | None = None
         self._command_lock = asyncio.Lock()
 
@@ -134,14 +140,26 @@ class SourceStreamer:
             await self._capture.feed(pcm, capture_timestamp_us)
 
     def _maybe_report_signal(self, pcm: bytes) -> None:
-        level = calc_level(pcm)
-        threshold = 10 ** (self._config.signal_threshold_db / 20)
-        signal = SignalState.PRESENT if level >= threshold else SignalState.ABSENT
+        self._detect_signal(pcm)
         connection = self._client._admitted_connection  # noqa: SLF001
-        if connection is None or signal == self._last_signal:
+        if connection is None or self._signal == self._last_signal:
             return
-        self._last_signal = signal
-        create_task(self._send_signal(connection, signal))
+        self._last_signal = self._signal
+        create_task(self._send_signal(connection, self._signal))
+
+    def _detect_signal(self, pcm: bytes) -> None:
+        cfg = self._config
+        frame_us = len(pcm) // (2 * cfg.channels) * 1_000_000 // cfg.sample_rate
+        if calc_level(pcm) >= 10 ** (cfg.signal_threshold_db / 20):
+            self._above_us += frame_us
+            self._below_us = 0
+            if self._above_us >= _SIGNAL_ATTACK_US:
+                self._signal = SignalState.PRESENT
+        else:
+            self._below_us += frame_us
+            self._above_us = 0
+            if self._below_us >= _SIGNAL_RELEASE_US:
+                self._signal = SignalState.ABSENT
 
     async def _send_signal(self, connection: SendspinConnection, signal: SignalState) -> None:
         try:

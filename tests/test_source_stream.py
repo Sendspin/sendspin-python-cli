@@ -148,31 +148,41 @@ async def test_line_in_frames_carry_their_capture_time() -> None:
     assert client.capture.timestamps == [1_000, 21_000]
 
 
-async def test_reports_signal_changes() -> None:
-    """Signal presence changes are reported once."""
+def _loud(ms: int) -> bytes:
+    return b"\x00\x40" * 96 * ms  # 48 kHz stereo, well above -50 dBFS
+
+
+def _silence(ms: int) -> bytes:
+    return b"\x00\x00" * 96 * ms
+
+
+async def test_signal_starts_after_half_a_second_and_ends_after_five() -> None:
+    """Short sounds and short pauses don't change the reported signal."""
     streamer, client = _make()
+    absent, present = SignalState.ABSENT, SignalState.PRESENT
 
-    loud = b"\x00\x40" * 64  # non-trivial amplitude
-    silence = b"\x00\x00" * 64
-
-    streamer._maybe_report_signal(loud)  # noqa: SLF001
-    streamer._maybe_report_signal(loud)  # no change -> not re-reported
-    streamer._maybe_report_signal(silence)  # noqa: SLF001
-    await asyncio.sleep(0.05)  # let the scheduled send_source_state tasks run
-
-    assert client._admitted_connection.signals == [SignalState.PRESENT, SignalState.ABSENT]
+    for pcm, expected in (
+        (_silence(20), [absent]),
+        (_loud(400), [absent]),
+        (_loud(100), [absent, present]),
+        (_silence(4900), [absent, present]),
+        (_loud(20), [absent, present]),
+        (_silence(5000), [absent, present, absent]),
+    ):
+        streamer._maybe_report_signal(pcm)  # noqa: SLF001
+        await asyncio.sleep(0)
+        assert client._admitted_connection.signals == expected
 
 
 async def test_reports_signal_captured_before_connecting() -> None:
     """A signal that started before the connection reaches the server once connected."""
     streamer, client = _make()
-    loud = b"\x00\x40" * 64
     connection = client._admitted_connection
     client._admitted_connection = None  # type: ignore[assignment]
 
-    streamer._maybe_report_signal(loud)  # noqa: SLF001
+    streamer._maybe_report_signal(_loud(500))  # noqa: SLF001
     client._admitted_connection = connection
-    streamer._maybe_report_signal(loud)  # noqa: SLF001
+    streamer._maybe_report_signal(_loud(20))  # noqa: SLF001
     await asyncio.sleep(0)
 
     assert connection.signals == [SignalState.PRESENT]
@@ -181,13 +191,12 @@ async def test_reports_signal_captured_before_connecting() -> None:
 async def test_retries_signal_the_connection_refused() -> None:
     """A signal refused before the source role is active is sent again."""
     streamer, client = _make()
-    loud = b"\x00\x40" * 64
     connection = client._admitted_connection
     connection.refuse_next = True
 
-    streamer._maybe_report_signal(loud)  # noqa: SLF001
+    streamer._maybe_report_signal(_loud(500))  # noqa: SLF001
     await asyncio.sleep(0)
-    streamer._maybe_report_signal(loud)  # noqa: SLF001
+    streamer._maybe_report_signal(_loud(20))  # noqa: SLF001
     await asyncio.sleep(0)
 
     assert connection.signals == [SignalState.PRESENT]

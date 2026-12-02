@@ -399,7 +399,7 @@ Key options:
 - `--codec {pcm,opus,flac}`: codec used to encode captured audio before sending (default `pcm`). Capture is 16-bit.
 - `--sample-rate` / `--channels`: capture format (default 48000 Hz, 2 channels, or 1 for a mono input).
 - `--interface`: IP address of the network interface to listen and advertise on (see [Network Interface Binding](#network-interface-binding)).
-- `--signal-threshold`: input level in dBFS, from -90 to -1, above which the source tells the server it has a signal (default -50).
+- `--signal-threshold`: input level in dBFS, from -90 to -1, above which the source tells the server it has a signal (default -50). It reports a signal after half a second above the threshold, and no signal after 5 seconds below it.
 
 The **server** decides when a source streams: a source stays idle until the server
 sends a `start` command, and stops on `stop` or disconnect.
