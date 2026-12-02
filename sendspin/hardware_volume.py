@@ -120,6 +120,8 @@ class HardwareVolumeController:
     before creating an instance. Methods assume PulseAudio is functional.
     """
 
+    reads_device_state = True
+
     def __init__(self, audio_device: AudioDevice) -> None:
         """Initialize the controller."""
         self._audio_device = audio_device
