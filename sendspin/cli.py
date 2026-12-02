@@ -910,7 +910,10 @@ async def _run_client_mode(args: argparse.Namespace) -> int:
         args.audio_format = settings.audio_format
     args.force_audio_format = args.force_audio_format or settings.force_audio_format
     if args.force_audio_format and args.audio_format is None:
-        raise CLIError("--force-audio-format requires --audio-format", 1)
+        raise CLIError(
+            "Forcing the audio format requires --audio-format or audio_format in the settings file",
+            1,
+        )
     if args.hardware_volume is None:
         if settings.use_hardware_volume is not None:
             args.hardware_volume = settings.use_hardware_volume
