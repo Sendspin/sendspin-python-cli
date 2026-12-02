@@ -284,12 +284,12 @@ if systemctl is-active --quiet sendspin.service 2>/dev/null; then
     systemctl stop sendspin.service
 fi
 
-# Install service
+# Install service. The daemon user's systemd manager provides the PipeWire or PulseAudio socket.
 cat > /etc/systemd/system/sendspin.service << EOF
 [Unit]
 Description=Sendspin Multi-Room Audio Client
-After=network-online.target sound.target
-Wants=network-online.target
+After=network-online.target sound.target user@$DAEMON_USER_UID.service
+Wants=network-online.target user@$DAEMON_USER_UID.service
 
 [Service]
 Type=simple
