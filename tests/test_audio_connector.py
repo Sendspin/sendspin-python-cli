@@ -366,8 +366,16 @@ def test_external_controller_set_and_readback_are_scaled() -> None:
         assert handler.volume == 50
         assert handler.muted is True
 
-        # External output change is scaled back up to logical volume.
+        # The controller reporting back our own change keeps the volume the server set.
         await handler.start_volume_monitor()
+        handler.set_volume(51, muted=False)
+        await asyncio.sleep(0)
+        assert controller.calls[-1] == (31, False)
+        controller.callback(31, False)  # type: ignore[operator]
+        assert handler.volume == 51
+        assert changes[-1] == (51, False)
+
+        # External output change is scaled back up to logical volume.
         controller.callback(15, False)  # type: ignore[operator]
         assert handler.volume == 25
         assert handler.muted is False
@@ -396,9 +404,11 @@ def test_max_volume_boundary_values() -> None:
 
         # Logical 100 maps to exactly the maximum, 0 maps to 0.
         handler.set_volume(100, muted=False)
+        await asyncio.sleep(0)
+        assert controller.calls[-1] == (60, False)
         handler.set_volume(0, muted=False)
         await asyncio.sleep(0)
-        assert controller.calls[-2:] == [(60, False), (0, False)]
+        assert controller.calls[-1] == (0, False)
 
     asyncio.run(exercise())
 

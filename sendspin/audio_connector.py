@@ -443,7 +443,12 @@ class AudioStreamHandler:
 
     def _on_external_volume_change(self, output_volume: int, muted: bool) -> None:
         """Handle an externally observed output volume change."""
-        self._publish_volume_state(self._to_logical_volume(output_volume), muted)
+        # Keep the current volume when the output matches it, since scaling back may round off.
+        if output_volume == self._to_output_volume(self._volume):
+            volume = self._volume
+        else:
+            volume = self._to_logical_volume(output_volume)
+        self._publish_volume_state(volume, muted)
 
     def _publish_volume_state(self, volume: int, muted: bool) -> None:
         """Store and broadcast a new logical volume state if it changed."""
