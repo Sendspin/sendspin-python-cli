@@ -633,3 +633,22 @@ def test_second_format_change_during_drain_uses_its_own_format(monkeypatch) -> N
         ("format", _pcm(48_000)),
         ("submit", 3),
     ]
+
+
+def test_codec_only_change_keeps_stream_open(monkeypatch) -> None:
+    decoded: list[bytes] = []
+
+    class _FakeDecoder:
+        def __init__(self, fmt: AudioFormat) -> None:
+            return
+
+        def decode(self, payload: bytes) -> bytes:
+            decoded.append(payload)
+            return payload
+
+    monkeypatch.setattr(audio_connector, "FlacDecoder", _FakeDecoder)
+    chunks = [(1, _pcm(48_000)), (2, _pcm(48_000, AudioCodec.FLAC))]
+    events = _run_worker(monkeypatch, chunks, 3)
+
+    assert events == [("format", _pcm(48_000)), ("submit", 1), ("submit", 2)]
+    assert len(decoded) == 1

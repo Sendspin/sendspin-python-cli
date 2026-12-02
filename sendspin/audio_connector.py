@@ -224,7 +224,7 @@ class _AudioSyncWorker:
 
             chunk_item = cast(_ChunkWorkItem, item)
             fmt = chunk_item.fmt
-            if current_format != fmt:
+            if current_format is None or current_format.pcm_format != fmt.pcm_format:
                 # Format changed: drain old-format audio before switching
                 # to prevent pitch shift from old PCM played at new sample rate.
                 pending_chunks.appendleft(chunk_item)
@@ -277,6 +277,10 @@ class _AudioSyncWorker:
                 if self._use_software_volume:
                     player.set_volume(software_volume, muted=software_muted)
                 continue
+
+            if current_format != fmt:
+                current_format = fmt
+                flac_decoder = None
 
             payload = chunk_item.audio_data
             if fmt.codec == AudioCodec.FLAC:
