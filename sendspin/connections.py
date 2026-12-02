@@ -74,14 +74,9 @@ class ClientConnections:
                 RuntimeError,
                 HandshakeAbortedError,
             ) as e:
-                # Retry only the connection-failure set aiosendspin's own
-                # client uses (HandshakeAbortedError, OSError, RuntimeError,
-                # TimeoutError). RuntimeError covers "server activation
-                # rejected" / "connection closed before admission". Anything
-                # outside this set is a genuine bug and is left to propagate,
-                # so the daemon exits non-zero and the shipped systemd unit
-                # (Restart=on-failure) restarts it instead of the process
-                # dying silently with exit code 0.
+                # Retry the same connection errors as aiosendspin's own client. Any other error
+                # is a bug and propagates, so the process exits non-zero and its service can
+                # restart it.
                 logger.warning(
                     "Connection error (%s), retrying in %.0fs",
                     type(e).__name__,
