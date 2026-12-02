@@ -405,7 +405,7 @@ The input device stays open while the source runs, so it can tell the server whe
 input has audio. With a microphone, the system's microphone indicator stays on.
 
 Unlike the player, the source keeps unpaired access off, so only a server it has paired
-with can start it. On the first connection to a server, it prints a pairing code to enter
+with can start it. On the first connection to a server, it logs a pairing code to enter
 on the server.
 
 Each option can also be set in `~/.config/sendspin/settings-source.json`, with the

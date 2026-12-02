@@ -961,7 +961,7 @@ async def _run_source_mode(args: argparse.Namespace) -> int:
 
     async def display_pairing_code(pairing_code: str | None, *, grouped: str | None) -> None:
         if grouped is not None:
-            print(f"Pairing required: enter pairing code {grouped} on the server.")
+            LOGGER.info("Pairing required: enter pairing code %s on the server.", grouped)
 
     client = _SendspinClient(
         identity=identity,
