@@ -465,7 +465,7 @@ function renderUiState() {
 }
 
 function handlePlayerStateChange() {
-  if (!state.player) {
+  if (!state.isListening) {
     return;
   }
 
@@ -489,25 +489,7 @@ function startSyncUpdates() {
   );
 }
 
-function destroyPlayer(reason = "shutdown") {
-  stopSyncUpdates();
-
-  if (!state.player) {
-    return;
-  }
-
-  const activePlayer = state.player;
-  state.player = null;
-
-  try {
-    activePlayer.destroy(reason);
-  } catch (err) {
-    console.warn("Failed to destroy player:", err);
-  }
-}
-
-async function createPlayer() {
-  const { SendspinPlayer } = await sdkImport;
+function createPlayer({ SendspinPlayer }) {
   return new SendspinPlayer({
     url: sendspinUrl,
     onStateChange: handlePlayerStateChange,
@@ -515,32 +497,11 @@ async function createPlayer() {
 }
 
 async function connectPlayer() {
-  if (state.player?.isConnected) {
-    return state.player;
-  }
-
-  destroyPlayer("user_request");
-
-  const nextPlayer = await createPlayer();
-  state.player = nextPlayer;
-
-  try {
-    await nextPlayer.connect();
-    startSyncUpdates();
-    return nextPlayer;
-  } catch (err) {
-    if (state.player === nextPlayer) {
-      destroyPlayer("user_request");
-    } else {
-      try {
-        nextPlayer.destroy("user_request");
-      } catch (disconnectErr) {
-        console.warn("Failed to clean up after connection error:", disconnectErr);
-      }
-    }
-
-    throw err;
-  }
+  state.player ??= createPlayer(sdk ?? (await sdkImport));
+  await state.player.unlock();
+  await state.player.connect();
+  startSyncUpdates();
+  return state.player;
 }
 
 function updateSyncStatus() {
@@ -616,11 +577,17 @@ function stopListening() {
 }
 
 function disconnect(reason = "shutdown") {
-  destroyPlayer(reason);
-
   state.isListening = false;
   state.isStarting = false;
   state.showPostAnimationLabel = false;
+  stopSyncUpdates();
+
+  try {
+    state.player?.disconnect(reason);
+  } catch (err) {
+    console.warn("Failed to disconnect player:", err);
+  }
+
   elements.listenToggleBtn.disabled = false;
 
   syncGraph.stop();
@@ -650,9 +617,18 @@ elements.listenToggleBtn.addEventListener("click", async () => {
   await startListening();
 });
 
+window.addEventListener("pagehide", () => {
+  stopSyncUpdates();
+  state.player?.destroy("shutdown");
+});
+
 const sdkImport = import(
   "https://cdn.jsdelivr.net/npm/@sendspin/sendspin-js@6.1.0/+esm",
 );
+let sdk = null;
+sdkImport.then((module) => {
+  sdk = module;
+});
 
 // QR Code generation (using qrcode-generator loaded via script tag)
 if (typeof qrcode !== "undefined") {
