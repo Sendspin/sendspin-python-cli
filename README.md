@@ -23,7 +23,7 @@ When using an explicit app (`daemon`, `serve`, or `player`), put it immediately 
 
 **Install as daemon (Linux):**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Sendspin/sendspin-cli/refs/heads/main/scripts/systemd/install-systemd.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/Sendspin/sendspin-python-cli/refs/heads/main/scripts/systemd/install-systemd.sh | sudo bash
 ```
 
 **With uv:**
@@ -128,6 +128,7 @@ Settings are stored in `~/.config/sendspin/`:
   "listen_port": 8927,
   "use_mpris": true,
   "use_hardware_volume": true,
+  "max_volume": 100,
   "unpaired_access": true,
   "hook_set_volume": "/usr/local/bin/set-avr-volume",
   "manufacturer": "Acme Corp",
@@ -163,6 +164,7 @@ Settings are stored in `~/.config/sendspin/`:
 | `listen_port` | integer | daemon/serve | Listen port (`--port`, default: 8927) |
 | `use_mpris` | boolean | TUI/daemon | Enable MPRIS integration (default: true) |
 | `use_hardware_volume` | boolean | TUI/daemon | Control hardware/system output volume instead of software volume (`--hardware-volume true/false`). Default: on for daemon (if available), off for TUI |
+| `max_volume` | integer | TUI/daemon | Output volume 1-100 that full volume plays at (`--max-volume`, default: 100). The server still sees 0-100 |
 | `unpaired_access` | boolean | TUI/daemon | Allow servers to play on this client without pairing (`--unpaired-access true/false`, default: true). See [Pairing](#pairing) |
 | `hook_set_volume` | string | TUI/daemon | Script to run for external volume control (`--hook-set-volume`). Receives the effective volume 0-100 as the last argument |
 | `hook_start` | string | TUI/daemon | Command to run when audio stream starts |
@@ -309,6 +311,8 @@ sendspin --audio-format flac:48000:24:2 --force-audio-format
 sendspin daemon --audio-format flac:48000:24:2 --force-audio-format
 ```
 
+When no advertised format is one every Sendspin server must support (`flac` at 16 or 24 bit or `pcm` at 16 bit, at 44100 or 48000 Hz with 1 or 2 channels), Sendspin logs a warning at startup, since some servers may then send no audio. The TUI writes this log to `sendspin.log` in the current directory.
+
 ### System Volume Control
 
 On Linux with PulseAudio/PipeWire, Sendspin can control your system output volume directly. Volume adjustments (keyboard shortcuts, server commands) change the system volume. The current system volume is read on startup — the `player_volume` and `player_muted` settings are only used when hardware volume is disabled.
@@ -318,6 +322,7 @@ Hardware volume is **on by default in daemon mode** and **off by default in TUI 
 ```bash
 sendspin --hardware-volume true             # Enable for TUI
 sendspin daemon --hardware-volume false     # Disable for daemon
+sendspin --max-volume 60                    # Logical 100% maps to 60% output volume
 ```
 
 If your real volume control lives on another device, you can hand volume changes off to a script instead:
@@ -326,9 +331,9 @@ If your real volume control lives on another device, you can hand volume changes
 sendspin daemon --hook-set-volume /usr/local/bin/set-avr-volume
 ```
 
-The script receives the effective output volume as its last argument in the range `0-100`. When the player is muted, Sendspin calls the script with `0` and keeps the last logical `player_volume` persisted separately so unmuting restores the previous level.
+The script receives the effective output volume as its last argument in the range `0-100`. When the player is muted, Sendspin calls the script with `0` and keeps the last `player_volume` persisted separately so unmuting restores the previous level.
 
-Because Sendspin cannot read back external device state from the hook, startup volume comes from the persisted `player_volume` and `player_muted` settings. Those settings are updated whenever Sendspin successfully applies a new volume through the hook. When `hook_set_volume` is configured, it takes precedence over PulseAudio/PipeWire hardware volume control.
+Because Sendspin cannot read back external device state from the hook, startup volume comes from the persisted `player_volume` and `player_muted` settings, and Sendspin runs the hook once at startup to set the device to them. If that call fails, for example because the device is still off, Sendspin logs the error and keeps running. Those settings are updated whenever Sendspin successfully applies a new volume through the hook. When `hook_set_volume` is configured, it takes precedence over PulseAudio/PipeWire hardware volume control.
 
 ### Adjusting Playback Delay
 
@@ -509,7 +514,7 @@ For headless devices like Raspberry Pi, you can install `sendspin daemon` as a s
 
 **Install:**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Sendspin/sendspin-cli/refs/heads/main/scripts/systemd/install-systemd.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/Sendspin/sendspin-python-cli/refs/heads/main/scripts/systemd/install-systemd.sh | sudo bash
 ```
 
 The installer will:
@@ -530,7 +535,7 @@ journalctl -u sendspin -f        # View logs
 
 **Uninstall:**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Sendspin/sendspin-cli/refs/heads/main/scripts/systemd/uninstall-systemd.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/Sendspin/sendspin-python-cli/refs/heads/main/scripts/systemd/uninstall-systemd.sh | sudo bash
 ```
 
 ## Sendspin Party

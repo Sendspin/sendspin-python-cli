@@ -56,7 +56,7 @@ prompt_input() {
         read -r REPLY </dev/tty
         echo "${REPLY:-$default}"
     else
-        echo "Using default for $prompt: $default"
+        echo "Using default for $prompt: $default" >&2
         echo "$default"
     fi
 }
@@ -72,6 +72,7 @@ install_package() {
     case "$PKG_MGR:$canonical_name" in
         pacman:libportaudio2) pkg_name="portaudio" ;;
         pacman:libopenblas0) pkg_name="openblas" ;;
+        dnf:libportaudio2|yum:libportaudio2) pkg_name="portaudio" ;;
         dnf:libopenblas0|yum:libopenblas0) pkg_name="openblas" ;;
         # Additional mappings can be added here as needed
     esac
@@ -200,7 +201,7 @@ echo -e "\n${C}Installing Sendspin...${N}"
 if sudo -u "$DAEMON_USER" bash -l -c "uv tool list" 2>/dev/null | grep -q "^sendspin "; then
     echo -e "${D}Sendspin already installed, upgrading...${N}"
     sudo -u "$DAEMON_USER" bash -l -c "uv tool upgrade sendspin" || { echo -e "${R}Failed${N}"; exit 1; }
-    echo -e "  ${C}Release notes:${N} https://github.com/Sendspin/sendspin-cli/releases"
+    echo -e "  ${C}Release notes:${N} https://github.com/Sendspin/sendspin-python-cli/releases"
 else
     sudo -u "$DAEMON_USER" bash -l -c "uv tool install --python 3.13 sendspin" || { echo -e "${R}Failed${N}"; exit 1; }
 fi
@@ -283,18 +284,20 @@ if systemctl is-active --quiet sendspin.service 2>/dev/null; then
     systemctl stop sendspin.service
 fi
 
-# Install service
+# Install service. The daemon user's systemd manager provides the PipeWire or PulseAudio socket.
+# Starting through /usr/bin/env keeps SELinux from blocking sendspin in the daemon user's home folder.
 cat > /etc/systemd/system/sendspin.service << EOF
 [Unit]
 Description=Sendspin Multi-Room Audio Client
-After=network-online.target sound.target
-Wants=network-online.target
+After=network-online.target sound.target user@$DAEMON_USER_UID.service
+Wants=network-online.target user@$DAEMON_USER_UID.service
 
 [Service]
 Type=simple
 User=$DAEMON_USER
 Environment=XDG_RUNTIME_DIR=/run/user/$DAEMON_USER_UID
-ExecStart=$SENDSPIN_BIN daemon
+ExecStart=/usr/bin/env $SENDSPIN_BIN daemon
+SyslogIdentifier=sendspin
 Restart=on-failure
 RestartSec=10
 StandardOutput=journal

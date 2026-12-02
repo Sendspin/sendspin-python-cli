@@ -59,12 +59,14 @@ CLIENT_SERVICE_TYPE = "_sendspin._tcp.local."
 DEFAULT_PATH = "/sendspin"
 
 
+def _txt_value(properties: dict[bytes, bytes | None], key: bytes) -> str:
+    value = properties.get(key)
+    return value.decode("utf-8", "ignore") if isinstance(value, bytes) else ""
+
+
 def _build_service_url(host: str, port: int, properties: dict[bytes, bytes | None]) -> str:
     """Construct WebSocket URL from mDNS service info."""
-    path_raw = properties.get(b"path")
-    path = path_raw.decode("utf-8", "ignore") if isinstance(path_raw, bytes) else DEFAULT_PATH
-    if not path:
-        path = DEFAULT_PATH
+    path = _txt_value(properties, b"path") or DEFAULT_PATH
     if not path.startswith("/"):
         path = "/" + path
     host_fmt = f"[{host}]" if ":" in host else host
@@ -102,12 +104,11 @@ class _ServiceDiscoveryListener:
             return
         host = addresses[0]
         url = _build_service_url(host, info.port, info.properties)
-        name_raw = info.properties.get(b"name")
-        friendly_name = name_raw.decode("utf-8", "ignore") if isinstance(name_raw, bytes) else ""
 
         # Track this server
         self._servers[name] = DiscoveredServer(
-            name=friendly_name or name.removesuffix(f".{SERVER_SERVICE_TYPE}"),
+            name=_txt_value(info.properties, b"name")
+            or name.removesuffix(f".{SERVER_SERVICE_TYPE}"),
             url=url,
             host=host,
             port=info.port,
@@ -242,7 +243,8 @@ class _ClientDiscoveryListener:
 
         # Track this client
         self._clients[name] = DiscoveredClient(
-            name=name.removesuffix(f".{CLIENT_SERVICE_TYPE}"),
+            name=_txt_value(info.properties, b"name")
+            or name.removesuffix(f".{CLIENT_SERVICE_TYPE}"),
             url=url,
             host=host,
             port=info.port,

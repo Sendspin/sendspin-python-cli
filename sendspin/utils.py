@@ -23,6 +23,9 @@ _SUPPORTS_EAGER_START = sys.version_info >= (3, 12)
 
 TASKS: set[asyncio.Task[Any]] = set()
 
+# A connection that closes sooner than this counts as failed, so reconnecting backs off.
+STABLE_CONNECTION_S = 10.0
+
 
 def create_task(
     coro: Coroutine[None, None, _T],

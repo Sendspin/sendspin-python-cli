@@ -15,7 +15,11 @@ from aiosendspin.models.player import ClientHelloPlayerSupport, SupportedAudioFo
 from aiosendspin_mpris import MPRIS_AVAILABLE, SendspinMpris
 from aiosendspin.models.types import PairAbortReason, PlayerCommand, Roles
 
-from sendspin.audio_devices import AudioDevice, detect_supported_audio_formats
+from sendspin.audio_devices import (
+    AudioDevice,
+    detect_supported_audio_formats,
+    warn_if_no_required_format,
+)
 from sendspin.audio_connector import AudioStreamHandler
 from sendspin.connections import ClientConnections
 from sendspin.hooks import run_hook
@@ -46,6 +50,7 @@ class DaemonArgs:
     preferred_format: SupportedAudioFormat | None = None
     force_preferred_format: bool = False
     volume_controller: VolumeController | None = None
+    max_volume: int = 100
     hook_start: str | None = None
     hook_stop: str | None = None
     manufacturer: str | None = None
@@ -88,6 +93,7 @@ class SendspinDaemon:
         elif self._args.preferred_format is not None:
             supported_formats = [f for f in supported_formats if f != self._args.preferred_format]
             supported_formats.insert(0, self._args.preferred_format)
+        warn_if_no_required_format(supported_formats)
 
         return SendspinClient(
             identity=self._args.identity,
@@ -163,6 +169,7 @@ class SendspinDaemon:
             on_format_change=self._handle_format_change,
             on_volume_change=self._on_volume_change,
             volume_controller=self._args.volume_controller,
+            max_volume=self._args.max_volume,
         )
         await self._audio_handler.read_initial_volume()
         await self._audio_handler.start_volume_monitor()

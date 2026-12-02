@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Callable, Coroutine
 from typing import TYPE_CHECKING, Any
 
@@ -11,7 +12,7 @@ from aiohttp import ClientError, web
 from aiosendspin.client import ClientListener
 from aiosendspin.noise.driver import HandshakeAbortedError
 
-from sendspin.utils import create_task
+from sendspin.utils import STABLE_CONNECTION_S, create_task
 
 if TYPE_CHECKING:
     from aiosendspin.client import SendspinClient
@@ -39,17 +40,30 @@ class ClientConnections:
             try:
                 await self._client.connect(url)
                 logger.info("Connected to %s", url)
-                error_backoff = 1.0
+                connected_at = time.monotonic()
 
                 # Wait for disconnect
                 disconnect_event: asyncio.Event = asyncio.Event()
                 unsubscribe = self._client.add_disconnect_listener(disconnect_event.set)
                 await disconnect_event.wait()
                 unsubscribe()
+                uptime = time.monotonic() - connected_at
 
                 # Connection dropped
                 logger.info("Disconnected from server")
                 await self._on_disconnect()
+
+                if uptime < STABLE_CONNECTION_S:
+                    logger.warning(
+                        "Connection closed %.1fs after connecting, retrying in %.0fs. "
+                        "Another player with the same client id may be connected.",
+                        uptime,
+                        error_backoff,
+                    )
+                    await asyncio.sleep(error_backoff)
+                    error_backoff = min(error_backoff * 2, max_backoff)
+                else:
+                    error_backoff = 1.0
 
                 logger.info("Reconnecting to %s", url)
 
