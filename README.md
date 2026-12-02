@@ -383,7 +383,7 @@ Key options:
 - `--device` — input device index, name, or raw ALSA PCM name (see `audio-devices inputs`; raw ALSA capture requires `arecord`).
 - `--codec {pcm,opus,flac}` — codec used to encode captured audio before sending (default `pcm`). Capture is 16-bit.
 - `--sample-rate` / `--channels` — capture format (default 48000 Hz, 2 channels).
-- `--line-sense` — report input signal presence to the server via `client/state`; the server may use it to decide when to start/stop the source.
+- `--signal-threshold-db`: input level (dBFS RMS) above which the source tells the server it has a signal (default -50). The sine tone always has one.
 
 The **server** decides when a source streams: a source stays idle until the server
 sends a `start` command, and stops on `stop` or disconnect. This is a policy the

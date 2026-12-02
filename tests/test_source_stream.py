@@ -36,8 +36,12 @@ class _FakeCapture:
 class _FakeConnection:
     def __init__(self) -> None:
         self.signals: list[SignalState] = []
+        self.refuse_next = False
 
     async def send_source_signal(self, signal: SignalState) -> None:
+        if self.refuse_next:
+            self.refuse_next = False
+            raise RuntimeError("Source role is not active")
         self.signals.append(signal)
 
 
@@ -56,7 +60,7 @@ class _FakeClient:
         return 5_000_000 + len(self.capture.frames) * 27_000
 
 
-def _config(*, codec: AudioCodec = AudioCodec.PCM, line_sense: bool = False) -> SourceStreamConfig:
+def _config(*, codec: AudioCodec = AudioCodec.PCM) -> SourceStreamConfig:
     return SourceStreamConfig(
         codec=codec,
         input_kind="sine",
@@ -66,7 +70,6 @@ def _config(*, codec: AudioCodec = AudioCodec.PCM, line_sense: bool = False) -> 
         frame_ms=20,
         sine_hz=440.0,
         signal_threshold_db=-50.0,
-        line_sense=line_sense,
     )
 
 
@@ -118,10 +121,9 @@ async def test_sine_frames_are_stamped_back_to_back() -> None:
     assert [b - a for a, b in zip(stamps, stamps[1:])] == [20_000] * 4  # type: ignore[operator]
 
 
-async def test_line_sense_reports_signal_changes() -> None:
-    """With line sensing enabled, signal presence changes are reported once."""
-    client = _FakeClient()
-    streamer = SourceStreamer(client, _config(line_sense=True))  # type: ignore[arg-type]
+async def test_reports_signal_changes() -> None:
+    """Signal presence changes are reported once."""
+    streamer, client = _make()
 
     loud = b"\x00\x40" * 64  # non-trivial amplitude
     silence = b"\x00\x00" * 64
@@ -132,6 +134,36 @@ async def test_line_sense_reports_signal_changes() -> None:
     await asyncio.sleep(0.05)  # let the scheduled send_source_state tasks run
 
     assert client._admitted_connection.signals == [SignalState.PRESENT, SignalState.ABSENT]
+
+
+async def test_reports_signal_captured_before_connecting() -> None:
+    """A signal that started before the connection reaches the server once connected."""
+    streamer, client = _make()
+    loud = b"\x00\x40" * 64
+    connection = client._admitted_connection
+    client._admitted_connection = None  # type: ignore[assignment]
+
+    streamer._maybe_report_signal(loud)  # noqa: SLF001
+    client._admitted_connection = connection
+    streamer._maybe_report_signal(loud)  # noqa: SLF001
+    await asyncio.sleep(0)
+
+    assert connection.signals == [SignalState.PRESENT]
+
+
+async def test_retries_signal_the_connection_refused() -> None:
+    """A signal refused before the source role is active is sent again."""
+    streamer, client = _make()
+    loud = b"\x00\x40" * 64
+    connection = client._admitted_connection
+    connection.refuse_next = True
+
+    streamer._maybe_report_signal(loud)  # noqa: SLF001
+    await asyncio.sleep(0)
+    streamer._maybe_report_signal(loud)  # noqa: SLF001
+    await asyncio.sleep(0)
+
+    assert connection.signals == [SignalState.PRESENT]
 
 
 async def test_handle_source_command_dispatches_start_stop() -> None:

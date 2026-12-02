@@ -419,12 +419,7 @@ def _add_source_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentP
         dest="source_signal_threshold_db",
         type=float,
         default=-50.0,
-        help="RMS threshold (dBFS) for line-sense signal detection",
-    )
-    source_parser.add_argument(
-        "--line-sense",
-        action="store_true",
-        help="Report line-sensing signal presence to the server via client/state",
+        help="Input level (dBFS RMS) above which the source reports a signal to the server",
     )
     source_parser.add_argument(
         "--settings-dir",
@@ -969,13 +964,10 @@ async def _run_source_mode(args: argparse.Namespace) -> int:
         frame_ms=args.source_frame_ms,
         sine_hz=args.source_sine_hz,
         signal_threshold_db=args.source_signal_threshold_db,
-        line_sense=args.line_sense,
     )
     # The capture format is announced per stream in client_stream/start; there is
     # no format negotiation in client/hello.
-    support = ClientHelloSourceSupport(
-        features=ClientHelloSourceFeatures(line_sense=args.line_sense)
-    )
+    support = ClientHelloSourceSupport(features=ClientHelloSourceFeatures(line_sense=True))
 
     async def display_pairing_code(pairing_code: str | None, *, grouped: str | None) -> None:
         if grouped is not None:

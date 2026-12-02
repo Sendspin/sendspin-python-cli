@@ -25,6 +25,7 @@ from sendspin.utils import create_task
 
 if TYPE_CHECKING:
     from aiosendspin.client import SendspinClient
+    from aiosendspin.client.connection import SendspinConnection
     from aiosendspin.client.source import SourceCapture
     from aiosendspin.models.core import ServerCommandPayload
 
@@ -45,7 +46,6 @@ class SourceStreamConfig:
     frame_ms: int
     sine_hz: float
     signal_threshold_db: float
-    line_sense: bool
 
     @property
     def samples_per_frame(self) -> int:
@@ -126,9 +126,8 @@ class SourceStreamer:
             logger.info("Source streaming stopped")
 
     async def _send_frame(self, pcm: bytes, capture_timestamp_us: int | None = None) -> None:
-        """Report signal (if line sensing) and stream the frame when active."""
-        if self._config.line_sense:
-            self._maybe_report_signal(pcm)
+        """Report the input signal and stream the frame when active."""
+        self._maybe_report_signal(pcm)
         async with self._command_lock:
             if not self._streaming.is_set() or self._capture is None:
                 return
@@ -138,11 +137,18 @@ class SourceStreamer:
         level = calc_level(pcm)
         threshold = 10 ** (self._config.signal_threshold_db / 20)
         signal = SignalState.PRESENT if level >= threshold else SignalState.ABSENT
-        if signal != self._last_signal:
-            self._last_signal = signal
-            connection = self._client._admitted_connection  # noqa: SLF001
-            if connection is not None:
-                create_task(connection.send_source_signal(signal))
+        connection = self._client._admitted_connection  # noqa: SLF001
+        if connection is None or signal == self._last_signal:
+            return
+        self._last_signal = signal
+        create_task(self._send_signal(connection, signal))
+
+    async def _send_signal(self, connection: SendspinConnection, signal: SignalState) -> None:
+        try:
+            await connection.send_source_signal(signal)
+        except RuntimeError:
+            # Retried with the next frame, for example once the server activates the source role.
+            self._last_signal = None
 
     async def _stream_sine(self) -> None:
         cfg = self._config
