@@ -180,15 +180,15 @@ server = [
 
 [[package]]
 name = "aiosendspin-mpris"
-version = "2.1.1"
+version = "3.0.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiosendspin" },
     { name = "mpris-api", marker = "sys_platform == 'linux'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/dd/8a/edd7fcc421a8d24af3b69c38693b536eb6d07aa2a37014130a3cd28ddfe5/aiosendspin_mpris-2.1.1.tar.gz", hash = "sha256:66dce3c3c5f201d9e98955ff17f5bb8a65e9574847b585df53bf8f42fcfeeea6", size = 12514, upload-time = "2026-01-18T22:52:42.631Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f9/d7/f2b232d22d929e7a68c5c9772904addbfe6c613da13fc83f33d430203a84/aiosendspin_mpris-3.0.0.tar.gz", hash = "sha256:8f61a5a0eae310f2941847c71ad5b04fbe08b376df86729c66d0b251390b26f2", size = 12863, upload-time = "2026-12-03T16:13:47.249Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ef/30/460b8c86c908706656c0b132f3b718bd7032b2de11a5e07695fe22bf7854/aiosendspin_mpris-2.1.1-py3-none-any.whl", hash = "sha256:e5966a53448598bf5bbd82620aaa10f5b8d19ba978fc037dc9afe099b6794f0b", size = 12883, upload-time = "2026-01-18T22:52:41.185Z" },
+    { url = "https://files.pythonhosted.org/packages/95/90/3d648b339e6e87f9edb51070e40f8cfffccc389b20709f7868efb506bfc8/aiosendspin_mpris-3.0.0-py3-none-any.whl", hash = "sha256:c0464dc81d2bdcf830874f2ba6cf89ce9e05e0926be7b1acc2c34e440afc99f0", size = 13293, upload-time = "2026-12-03T16:13:46.26Z" },
 ]
 
 [[package]]
@@ -1447,7 +1447,7 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "aiosendspin", extras = ["server"], specifier = "~=12.0.0" },
-    { name = "aiosendspin-mpris", specifier = "~=2.1.1" },
+    { name = "aiosendspin-mpris", specifier = "~=3.0.0" },
     { name = "av", specifier = ">=15.0.0" },
     { name = "codespell", marker = "extra == 'test'", specifier = "==2.4.1" },
     { name = "mypy", marker = "extra == 'test'", specifier = "==1.18.2" },
