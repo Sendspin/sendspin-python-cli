@@ -462,6 +462,8 @@ Hooks receive these environment variables:
 
 In the TUI, press `<` to jump back 10 seconds and `>` to jump forward 10 seconds. Seeking only works when the server allows it for the current media, which live streams often don't. Press `o` to stop playback.
 
+You can also click the progress bar to jump to that point in the track. While the TUI runs, the terminal sends mouse clicks to it, so selecting text needs the modifier key your terminal uses to bypass mouse reporting. Clicking is turned off inside GNU screen and on Windows.
+
 ### Visualizer
 
 The TUI includes a real-time audio visualizer driven by the `visualizer@v1` role. All analysis is computed on the server and streamed to the TUI, time-aligned to the audio playhead. It shows:
