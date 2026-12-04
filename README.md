@@ -458,9 +458,9 @@ Hooks receive these environment variables:
 - `SENDSPIN_CLIENT_ID` - Client identifier
 - `SENDSPIN_CLIENT_NAME` - Client friendly name
 
-### Seeking
+### Seeking and stopping
 
-In the TUI, press `<` to jump back 10 seconds and `>` to jump forward 10 seconds. Seeking only works when the server allows it for the current media, which live streams often don't.
+In the TUI, press `<` to jump back 10 seconds and `>` to jump forward 10 seconds. Seeking only works when the server allows it for the current media, which live streams often don't. Press `o` to stop playback.
 
 ### Visualizer
 
