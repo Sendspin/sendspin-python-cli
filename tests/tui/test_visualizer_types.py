@@ -11,7 +11,7 @@ from aiosendspin.models.core import StreamStartMessage, StreamStartPayload
 from aiosendspin.models.player import StreamStartPlayer
 from aiosendspin.models.types import ArtworkSource, AudioCodec, PictureFormat
 
-from sendspin.tui.app import SendspinApp
+from sendspin.tui.app import AppState, SendspinApp
 from sendspin.tui.ui import SendspinUI
 
 
@@ -59,6 +59,7 @@ def test_disconnect_clears_types() -> None:
         _audio_handler=SimpleNamespace(handle_disconnect=handle_disconnect),
         _visualizer_handler=None,
         _clear_visualizer_timelines=lambda: None,
+        _state=AppState(),
     )
     asyncio.run(SendspinApp._handle_disconnect(app, "Connection lost"))  # type: ignore[arg-type]
 

@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from aiosendspin.models.types import MediaCommand
 from aiosendspin.noise import Identity, InMemoryClientPairingStore
 
 from sendspin.discovery import DiscoveredServer
@@ -114,3 +115,14 @@ def test_server_switch_during_backoff_connects_without_waiting(
     asyncio.run(run())
 
     assert client.urls == ["ws://server-a/sendspin", "ws://server-b/sendspin"]
+
+
+def test_disconnect_clears_supported_commands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, _client, _ui = _make_app(tmp_path, monkeypatch, [])
+    app._state.supported_commands = {MediaCommand.PLAY, MediaCommand.SWITCH}
+
+    asyncio.run(app._handle_disconnect("Connection lost"))
+
+    assert app._state.supported_commands == set()
