@@ -661,6 +661,7 @@ class SendspinApp:
         logger.info(message)
         # The client rejects group commands until a server sends its controller state again.
         self._state.supported_commands = set()
+        self._ui.set_can_seek(False)
         self._ui.add_event(message)
         self._ui.set_disconnected(message)
         if self._visualizer_handler:
