@@ -391,6 +391,8 @@ class SendspinUI:
         shortcuts.append(" prev  ", style=self._themed("dim"))
         shortcuts.append("<space>", style=self._shortcut_style("space"))
         shortcuts.append(f" {space_label}  ", style=self._themed("dim"))
+        shortcuts.append("o", style=self._shortcut_style("stop"))
+        shortcuts.append(" stop  ", style=self._themed("dim"))
         shortcuts.append("→", style=self._shortcut_style("next"))
         shortcuts.append(" next", style=self._themed("dim"))
         metadata_col.add_row(shortcuts)
@@ -1136,6 +1138,7 @@ class SendspinUI:
                 narrow,
                 self._is_highlighted("prev"),
                 self._is_highlighted("space"),
+                self._is_highlighted("stop"),
                 self._is_highlighted("next"),
             ),
             lambda: self._build_now_playing_panel(expand=True),

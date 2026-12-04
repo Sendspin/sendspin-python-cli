@@ -190,6 +190,7 @@ async def keyboard_loop(
     shortcuts: dict[str, tuple[str | None, Callable[[], Awaitable[None] | None]]] = {
         # Letter keys
         " ": ("space", handler.toggle_play_pause),
+        "o": ("stop", lambda: handler.send_media_command(MediaCommand.STOP)),
         "m": ("mute", handler.toggle_player_mute),
         "g": ("switch", lambda: handler.send_media_command(MediaCommand.SWITCH)),
         "r": ("repeat", handler.cycle_repeat),
