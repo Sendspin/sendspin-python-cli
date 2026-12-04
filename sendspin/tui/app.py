@@ -91,6 +91,7 @@ class AppState:
     selected_server: DiscoveredServer | None = None
     playback_state: PlaybackStateType | None = None
     supported_commands: set[MediaCommand] = field(default_factory=set)
+    seek_max_ms: int | None = None
     volume: int | None = None
     muted: bool | None = None
     title: str | None = None
@@ -948,6 +949,7 @@ class SendspinApp:
         controller = payload.controller
         state.supported_commands = set(controller.supported_commands)
         ui.set_can_seek(MediaCommand.SEEK_RELATIVE in state.supported_commands)
+        state.seek_max_ms = controller.seek_max_ms
 
         volume_changed = controller.volume != state.volume
         mute_changed = controller.muted != state.muted

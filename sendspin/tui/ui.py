@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import sys
 import time
 from collections.abc import Callable
 from collections.abc import Iterator
@@ -16,7 +18,7 @@ from PIL.Image import Image as PILImage
 from aiosendspin.models.color import ColorStatePayload
 from aiosendspin.models.types import PlaybackStateType, RepeatMode, UndefinedField
 from aiosendspin.models.visualizer import BeatTiming
-from rich.console import Console, ConsoleOptions, RenderResult
+from rich.console import Console, ConsoleOptions, Group, RenderableType, RenderResult
 from rich.live import Live
 from rich.measure import Measurement
 from rich.panel import Panel
@@ -210,6 +212,9 @@ class SendspinUI:
         self._refresh_event = asyncio.Event()
         self._refresh_task: asyncio.Task[None] | None = None
         self._last_console_size: tuple[int, int] | None = None
+        self._mouse_enabled = False
+        self._progress_above: RenderableType | None = None
+        self._progress_bar_width: int | None = None
 
     @property
     def state(self) -> UIState:
@@ -224,6 +229,24 @@ class SendspinUI:
         minutes = seconds // 60
         secs = seconds % 60
         return f"{minutes:02d}:{secs:02d}"
+
+    def _set_mouse_tracking(self, *, enabled: bool) -> None:
+        """Enable or disable SGR mouse click reporting."""
+        self._console.file.write("\x1b[?1000;1006h" if enabled else "\x1b[?1000;1006l")
+        self._console.file.flush()
+
+    def progress_position_at(self, column: int, row: int) -> int | None:
+        """Track position in ms under a 0-based screen cell of the progress bar, or None."""
+        duration_ms = self._state.track_duration_ms or 0
+        if self._progress_above is None or self._progress_bar_width is None or duration_ms <= 0:
+            return None
+        options = self._console.options.update(width=self._console.width - 1)
+        bar_row = len(self._console.render_lines(self._progress_above, options, pad=False)) + 1
+        # The bar starts after the panel border, its padding and the "[".
+        first = 3
+        if not (row == bar_row and first <= column < first + self._progress_bar_width):
+            return None
+        return (column - first) * duration_ms // self._progress_bar_width
 
     def _is_highlighted(self, shortcut: str) -> bool:
         """Check if a shortcut should be highlighted."""
@@ -574,9 +597,11 @@ class SendspinUI:
         time_str = f"{self._format_time(progress_ms)} / {self._format_time(duration_ms or None)}"
 
         bar = Text()
+        self._progress_bar_width = None
         if duration_ms > 0:
             # Calculate bar width: terminal - panel borders (4) - time text - spacing
             bar_width = max(10, self._console.width - 4 - len(time_str) - 5)
+            self._progress_bar_width = bar_width
             filled = int(bar_width * percentage / 100)
             empty = bar_width - filled
 
@@ -1085,6 +1110,8 @@ class SendspinUI:
 
     def _build_layout(self) -> Table:
         """Build the complete UI layout."""
+        self._progress_above = None
+
         # Get terminal width and leave 1 char margin to prevent wrapping
         width = self._console.width - 1
 
@@ -1226,12 +1253,14 @@ class SendspinUI:
         if narrow:
             layout.add_row(now_playing)
             layout.add_row(volume)
+            self._progress_above = Group(now_playing, volume)
         else:
             top_row = Table.grid(expand=True)
             top_row.add_column(ratio=2)
             top_row.add_column(ratio=1)
             top_row.add_row(now_playing, volume)
             layout.add_row(top_row)
+            self._progress_above = top_row
 
         layout.add_row(progress)
 
@@ -1508,12 +1537,20 @@ class SendspinUI:
             screen=True,
         )
         self._live.start()
+        # GNU screen 4 ignores SGR mouse mode and forwards X10 reports, which arrive as stray keys.
+        # On Windows readchar only receives key events, so clicks would never arrive.
+        self._mouse_enabled = "STY" not in os.environ and sys.platform != "win32"
+        if self._mouse_enabled:
+            self._set_mouse_tracking(enabled=True)
         self._running = True
         self._refresh_task = create_task(self._refresh_loop(), name="sendspin-ui-refresh")
         self.refresh()
 
     def stop(self) -> None:
         """Stop the live display."""
+        if self._mouse_enabled:
+            self._set_mouse_tracking(enabled=False)
+            self._mouse_enabled = False
         self._running = False
         if self._refresh_task is not None:
             self._refresh_task.cancel()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import threading
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
@@ -20,6 +21,18 @@ if TYPE_CHECKING:
     from sendspin.tui.ui import SendspinUI
 
 logger = logging.getLogger(__name__)
+
+_SGR_LEFT_PRESS = re.compile(r"\x1b\[<0;(\d+);(\d+)M")
+
+
+def read_key() -> str:
+    """Read one key press, completing the mouse reports that readchar cuts short."""
+    key = readchar.readkey()
+    if key == "\x1b[<":
+        # Control sequences end with a byte from @ to ~.
+        while not "@" <= key[-1] <= "~":
+            key += readchar.readchar()
+    return key
 
 
 class CommandHandler:
@@ -98,6 +111,16 @@ class CommandHandler:
         client = self._get_client()
         if client is not None:
             await client.send_group_command(MediaCommand.SEEK_RELATIVE, offset_ms=offset_ms)
+
+    async def seek_absolute(self, position_ms: int) -> None:
+        """Seek to an absolute position, clamped to the server's seekable range."""
+        if MediaCommand.SEEK not in self._state.supported_commands:
+            return
+        if self._state.seek_max_ms is not None:
+            position_ms = min(position_ms, self._state.seek_max_ms)
+        client = self._get_client()
+        if client is not None:
+            await client.send_group_command(MediaCommand.SEEK, position_ms=position_ms)
 
     async def cycle_repeat(self) -> None:
         """Cycle repeat mode: OFF -> ALL -> ONE -> OFF."""
@@ -216,7 +239,7 @@ async def keyboard_loop(
         """Read keys on a daemon thread and forward them to the event loop."""
         while not stop_reader.is_set():
             try:
-                key = readchar.readkey()
+                key = read_key()
             except KeyboardInterrupt:
                 key = "\x03"
             except Exception:  # noqa: BLE001
@@ -245,6 +268,14 @@ async def keyboard_loop(
             except (asyncio.CancelledError, KeyboardInterrupt):
                 request_shutdown()
                 break
+
+            if key.startswith("\x1b[<"):
+                click = _SGR_LEFT_PRESS.fullmatch(key)
+                if click is not None:
+                    position_ms = ui.progress_position_at(int(click[1]) - 1, int(click[2]) - 1)
+                    if position_ms is not None:
+                        await handler.seek_absolute(position_ms)
+                continue
 
             if key == "\x03":
                 request_shutdown()
