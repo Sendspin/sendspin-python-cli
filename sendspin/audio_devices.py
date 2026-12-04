@@ -80,6 +80,38 @@ def query_devices() -> list[AudioDevice]:
     return result
 
 
+@dataclass(slots=True)
+class InputDevice:
+    """Represents an audio input (capture) device."""
+
+    index: int
+    name: str
+    input_channels: int
+    sample_rate: float
+    is_default: bool
+
+
+def query_input_devices() -> list[InputDevice]:
+    """Query all available audio input (capture) devices."""
+    devices = sounddevice.query_devices()
+    default_input = int(sounddevice.default.device[0])
+
+    result: list[InputDevice] = []
+    for i in range(len(devices)):
+        dev = devices[i]
+        if dev["max_input_channels"] > 0:
+            result.append(
+                InputDevice(
+                    index=i,
+                    name=str(dev["name"]),
+                    input_channels=int(dev["max_input_channels"]),
+                    sample_rate=float(dev["default_samplerate"]),
+                    is_default=(i == default_input),
+                )
+            )
+    return result
+
+
 def _check_format(device: AudioDevice, rate: int, channels: int, dtype: str) -> bool:
     """Check if a specific audio format is supported by the device."""
     try:
@@ -149,6 +181,29 @@ def detect_supported_audio_formats(
 
     logger.info("Detected %d supported audio formats (FLAC + PCM)", len(supported))
     return supported
+
+
+def _is_required_format(fmt: SupportedAudioFormat) -> bool:
+    """Return whether the Sendspin spec requires every server to produce this format."""
+    if fmt.sample_rate not in (44100, 48000) or fmt.channels not in (1, 2):
+        return False
+    if fmt.codec == AudioCodec.FLAC:
+        return fmt.bit_depth in (16, 24)
+    return fmt.codec == AudioCodec.PCM and fmt.bit_depth == 16
+
+
+def warn_if_no_required_format(formats: list[SupportedAudioFormat]) -> None:
+    """Log a warning when no format in the list is one every server must support."""
+    if any(_is_required_format(fmt) for fmt in formats):
+        return
+    logger.warning(
+        "None of the advertised audio formats (%s) is one every Sendspin server supports, "
+        "so some servers may send no audio. Every server supports flac at 16 or 24 bit "
+        "and pcm at 16 bit, at 44100 or 48000 Hz with 1 or 2 channels",
+        ", ".join(
+            f"{fmt.codec.value}:{fmt.sample_rate}:{fmt.bit_depth}:{fmt.channels}" for fmt in formats
+        ),
+    )
 
 
 def parse_audio_format(format_str: str) -> SupportedAudioFormat:
@@ -255,6 +310,21 @@ def list_alsa_devices() -> list[tuple[str, str]]:
         i += 1
 
     return devices
+
+
+def resolve_input_device(device_arg: str | None) -> InputDevice:
+    """Resolve an input device by index or name prefix."""
+    devices = query_input_devices()
+    if device_arg is None:
+        device = next((device for device in devices if device.is_default), None)
+    elif device_arg.isnumeric():
+        device = next((device for device in devices if device.index == int(device_arg)), None)
+    else:
+        device = next((device for device in devices if device.name.startswith(device_arg)), None)
+
+    if device is None:
+        raise ValueError(f"Audio input device '{device_arg or 'default'}' not found.")
+    return device
 
 
 def resolve_audio_device(device_arg: str | None) -> AudioDevice:

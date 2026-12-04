@@ -23,7 +23,7 @@ When using an explicit app (`daemon`, `serve`, or `player`), put it immediately 
 
 **Install as daemon (Linux):**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Sendspin/sendspin-cli/refs/heads/main/scripts/systemd/install-systemd.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/Sendspin/sendspin-python-cli/refs/heads/main/scripts/systemd/install-systemd.sh | sudo bash
 ```
 
 **With uv:**
@@ -123,10 +123,12 @@ Settings are stored in `~/.config/sendspin/`:
   "name": "Living Room",
   "audio_device": "2",
   "audio_format": "flac:48000:24:2",
+  "force_audio_format": false,
   "log_level": "INFO",
   "listen_port": 8927,
   "use_mpris": true,
   "use_hardware_volume": true,
+  "max_volume": 100,
   "unpaired_access": true,
   "hook_set_volume": "/usr/local/bin/set-avr-volume",
   "manufacturer": "Acme Corp",
@@ -157,10 +159,12 @@ Settings are stored in `~/.config/sendspin/`:
 | `name` | string | All | Friendly name for client or server (`--name`) |
 | `audio_device` | string | TUI/daemon | Audio device index, name prefix, or ALSA device name (`--audio-device`) |
 | `audio_format` | string | TUI/daemon | Preferred audio format (`--audio-format`, e.g., `flac:48000:24:2`) |
+| `force_audio_format` | boolean | TUI/daemon | Advertise only `audio_format` as supported (`--force-audio-format`, default: false). Requires `audio_format` |
 | `log_level` | string | All | Logging level: DEBUG, INFO, WARNING, ERROR, CRITICAL |
 | `listen_port` | integer | daemon/serve | Listen port (`--port`, default: 8927) |
 | `use_mpris` | boolean | TUI/daemon | Enable MPRIS integration (default: true) |
 | `use_hardware_volume` | boolean | TUI/daemon | Control hardware/system output volume instead of software volume (`--hardware-volume true/false`). Default: on for daemon (if available), off for TUI |
+| `max_volume` | integer | TUI/daemon | Output volume 1-100 that full volume plays at (`--max-volume`, default: 100). The server still sees 0-100 |
 | `unpaired_access` | boolean | TUI/daemon | Allow servers to play on this client without pairing (`--unpaired-access true/false`, default: true). See [Pairing](#pairing) |
 | `hook_set_volume` | string | TUI/daemon | Script to run for external volume control (`--hook-set-volume`). Receives the effective volume 0-100 as the last argument |
 | `hook_start` | string | TUI/daemon | Command to run when audio stream starts |
@@ -295,6 +299,20 @@ The format string uses the pattern `codec:sample_rate:bit_depth:channels`:
 
 The specified format is validated against the audio device on startup. If the device doesn't support it, the player will exit with an error.
 
+#### Forcing the audio format
+
+`--force-audio-format` advertises only the format from `--audio-format` (or the saved `audio_format` setting) instead of just preferring it, so the server cannot pick anything else. It requires an audio format from the CLI or settings. It can also be saved as `"force_audio_format": true`.
+
+```bash
+# TUI
+sendspin --audio-format flac:48000:24:2 --force-audio-format
+
+# Daemon
+sendspin daemon --audio-format flac:48000:24:2 --force-audio-format
+```
+
+When no advertised format is one every Sendspin server must support (`flac` at 16 or 24 bit or `pcm` at 16 bit, at 44100 or 48000 Hz with 1 or 2 channels), Sendspin logs a warning at startup, since some servers may then send no audio. The TUI writes this log to `sendspin.log` in the current directory.
+
 ### System Volume Control
 
 On Linux with PulseAudio/PipeWire, Sendspin can control your system output volume directly. Volume adjustments (keyboard shortcuts, server commands) change the system volume. The current system volume is read on startup — the `player_volume` and `player_muted` settings are only used when hardware volume is disabled.
@@ -304,6 +322,7 @@ Hardware volume is **on by default in daemon mode** and **off by default in TUI 
 ```bash
 sendspin --hardware-volume true             # Enable for TUI
 sendspin daemon --hardware-volume false     # Disable for daemon
+sendspin --max-volume 60                    # Logical 100% maps to 60% output volume
 ```
 
 If your real volume control lives on another device, you can hand volume changes off to a script instead:
@@ -312,9 +331,9 @@ If your real volume control lives on another device, you can hand volume changes
 sendspin daemon --hook-set-volume /usr/local/bin/set-avr-volume
 ```
 
-The script receives the effective output volume as its last argument in the range `0-100`. When the player is muted, Sendspin calls the script with `0` and keeps the last logical `player_volume` persisted separately so unmuting restores the previous level.
+The script receives the effective output volume as its last argument in the range `0-100`. When the player is muted, Sendspin calls the script with `0` and keeps the last `player_volume` persisted separately so unmuting restores the previous level.
 
-Because Sendspin cannot read back external device state from the hook, startup volume comes from the persisted `player_volume` and `player_muted` settings. Those settings are updated whenever Sendspin successfully applies a new volume through the hook. When `hook_set_volume` is configured, it takes precedence over PulseAudio/PipeWire hardware volume control.
+Because Sendspin cannot read back external device state from the hook, startup volume comes from the persisted `player_volume` and `player_muted` settings, and Sendspin runs the hook once at startup to set the device to them. If that call fails, for example because the device is still off, Sendspin logs the error and keeps running. Those settings are updated whenever Sendspin successfully applies a new volume through the hook. When `hook_set_volume` is configured, it takes precedence over PulseAudio/PipeWire hardware volume control.
 
 ### Adjusting Playback Delay
 
@@ -348,6 +367,69 @@ Use `--manufacturer` and `--product-name` to override the device identity report
 
 ```bash
 sendspin daemon --name "Living Room" --manufacturer "Acme" --product-name "Living Room Speaker"
+```
+
+### Source Mode
+
+Run as a **source** client to capture audio from a local input (line-in, turntable,
+Bluetooth receiver, or microphone) and stream it *into* Sendspin. The server mixes
+and distributes it to players like any other audio, so an analog input on one machine
+can play back synchronized across the whole group.
+
+```bash
+# Capture the default input device and wait for a server to connect
+sendspin source
+
+# Connect to a specific server, with a specific input device and codec
+sendspin source --url ws://192.168.1.50:8927/sendspin --audio-device 2 --codec flac
+
+# Stream a 440 Hz sine test tone (no capture hardware needed)
+sendspin source --input sine
+```
+
+List available capture devices:
+
+```bash
+sendspin audio-devices inputs
+```
+
+Key options:
+
+- `--url`: server to connect to. Without it, the source listens on `--port` (default 8929) and advertises itself via mDNS, so servers on the network connect to it, like the [daemon](#daemon-mode).
+- `--input {linein,sine}`: capture from a real input device, or generate a sine test tone. Defaults to `linein`; passing `--audio-device` implies `linein`.
+- `--audio-device`: input device index or name prefix (see `audio-devices inputs`).
+- `--codec {pcm,opus,flac}`: codec used to encode captured audio before sending (default `pcm`). Capture is 16-bit.
+- `--sample-rate` / `--channels`: capture format (default 48000 Hz, 2 channels, or 1 for a mono input).
+- `--interface`: IP address of the network interface to listen and advertise on (see [Network Interface Binding](#network-interface-binding)).
+- `--signal-threshold`: input level in dBFS, from -90 to -1, above which the source tells the server it has a signal (default -50). It reports a signal after half a second above the threshold, and no signal after 5 seconds below it.
+
+The **server** decides when a source streams: a source stays idle until the server
+sends a `start` command, and stops on `stop` or disconnect.
+
+The input device stays open while the source runs, so it can tell the server whether the
+input has audio. With a microphone, the system's microphone indicator stays on.
+
+Unlike the player, the source keeps unpaired access off, so only a server it has paired
+with can start it. On the first connection to a server, it logs a pairing code to enter
+on the server.
+
+Each option can also be set in `~/.config/sendspin/settings-source.json`, with the
+command line taking precedence. The source only reads this file:
+
+```json
+{
+  "name": "Turntable",
+  "url": null,
+  "listen_port": 8929,
+  "interface": null,
+  "input": "linein",
+  "audio_device": "USB Audio",
+  "codec": "flac",
+  "sample_rate": 48000,
+  "channels": 2,
+  "signal_threshold": -50,
+  "log_level": "INFO"
+}
 ```
 
 ### Hooks
@@ -422,7 +504,7 @@ sendspin daemon --interface 192.168.1.5
 The `--interface` option takes the **IP address** of the interface to use. This affects:
 
 - **mDNS discovery**: only servers advertising on that interface will be found.
-- **Daemon listening mode** (no `--url`): the incoming-connection server binds only to that IP, so servers on other interfaces (e.g., the WAN) cannot connect.
+- **Daemon and source listening mode** (no `--url`): the incoming-connection server binds only to that IP, so servers on other interfaces (e.g., the WAN) cannot connect.
 
 This is useful when you want Sendspin to be accessible only on your LAN, not on the internet-facing interface.
 
@@ -432,7 +514,7 @@ For headless devices like Raspberry Pi, you can install `sendspin daemon` as a s
 
 **Install:**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Sendspin/sendspin-cli/refs/heads/main/scripts/systemd/install-systemd.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/Sendspin/sendspin-python-cli/refs/heads/main/scripts/systemd/install-systemd.sh | sudo bash
 ```
 
 The installer will:
@@ -453,7 +535,7 @@ journalctl -u sendspin -f        # View logs
 
 **Uninstall:**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Sendspin/sendspin-cli/refs/heads/main/scripts/systemd/uninstall-systemd.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/Sendspin/sendspin-python-cli/refs/heads/main/scripts/systemd/uninstall-systemd.sh | sudo bash
 ```
 
 ## Sendspin Party

@@ -23,7 +23,7 @@ from aiosendspin.server import (
     SendspinServer,
     SendspinGroup,
 )
-from aiosendspin.server.push_stream import PushStream
+from aiosendspin.server.push_stream import PushStream, StreamStoppedError
 
 from sendspin.utils import create_task
 
@@ -108,6 +108,9 @@ async def _stream_audio(stream: PushStream, source: AudioSource) -> None:
             stream.prepare_audio(pcm_chunk, source.format)
             await stream.commit_audio()
             await stream.sleep_to_limit_buffer(max_buffer_us=5_000_000)
+    except StreamStoppedError:
+        # aiosendspin stops the stream when the group's last player leaves.
+        pass
     finally:
         stream.stop()
 
@@ -117,7 +120,7 @@ async def run_server(config: ServeConfig) -> int:
     event_loop = asyncio.get_event_loop()
 
     # On Windows, suppress ConnectionResetError during client disconnect
-    # Background: https://github.com/Sendspin/sendspin-cli/pull/26
+    # Background: https://github.com/Sendspin/sendspin-python-cli/pull/26
     if sys.platform == "win32":
         event_loop.set_exception_handler(_windows_exception_handler)
 
@@ -258,6 +261,8 @@ async def run_server(config: ServeConfig) -> int:
                 play_media_task = create_task(_stream_audio(stream, audio_source))
                 await play_media_task
                 consecutive_errors = 0
+                if not active_group.clients:
+                    active_group = None
             except asyncio.CancelledError:
                 pass
             except FileNotFoundError as e:

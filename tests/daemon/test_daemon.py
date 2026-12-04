@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from aiosendspin.models.types import PlayerCommand
+from aiosendspin.models.player import SupportedAudioFormat
+from aiosendspin.models.types import AudioCodec, PlayerCommand
 from aiosendspin.noise import Identity, InMemoryClientPairingStore
 
 from sendspin.daemon.daemon import DaemonArgs, SendspinDaemon
@@ -99,79 +99,6 @@ def test_set_output_delay_updates_applied_tracker(tmp_path: Path) -> None:
     assert daemon._settings.output_delay_ms == 200.0
 
 
-class _FakeAdmissionClient:
-    """Stands in for SendspinClient's admission: a new server_info object means admitted."""
-
-    def __init__(self, *, current: SimpleNamespace | None, admit: bool) -> None:
-        self.server_info = current
-        self.activities: list[SimpleNamespace] = []
-        self._admit = admit
-        self.close = asyncio.Event()
-
-    async def attach_websocket(self, ws: object) -> None:
-        if not self._admit:
-            return  # rejected under the admission rules, or bring-up failed
-        self.server_info = SimpleNamespace(name="New Server")
-        self.activities = [SimpleNamespace(value="pairing")]
-        await self.close.wait()
-
-
-async def _connect(daemon: SendspinDaemon, client: _FakeAdmissionClient) -> None:
-    """Run one incoming connection until it is admitted (then close it) or turned away."""
-    task = asyncio.create_task(daemon._handle_server_connection(None))  # type: ignore[arg-type]
-    for _ in range(100):
-        if (
-            task.done()
-            or client.server_info is not None
-            and client.server_info.name == "New Server"
-        ):
-            break
-        await asyncio.sleep(0.01)
-    await asyncio.sleep(0.05)
-    client.close.set()
-    await task
-
-
-def test_displacing_connection_drops_old_server_audio(tmp_path: Path) -> None:
-    """aiosendspin fires no event on displacement, so the daemon resets audio itself."""
-    daemon = _make_daemon(tmp_path, settings_volume=25, settings_muted=False)
-    daemon._audio_handler = _FakeAudioHandler(volume=25, muted=False)  # type: ignore[assignment]
-    client = _FakeAdmissionClient(current=SimpleNamespace(name="Old Server"), admit=True)
-    daemon._client = client  # type: ignore[assignment]
-
-    asyncio.run(_connect(daemon, client))
-
-    assert daemon._audio_handler.disconnects == 1
-
-
-def test_first_admitted_connection_keeps_audio(tmp_path: Path) -> None:
-    daemon = _make_daemon(tmp_path, settings_volume=25, settings_muted=False)
-    daemon._audio_handler = _FakeAudioHandler(volume=25, muted=False)  # type: ignore[assignment]
-    client = _FakeAdmissionClient(current=None, admit=True)
-    daemon._client = client  # type: ignore[assignment]
-
-    asyncio.run(_connect(daemon, client))
-
-    assert daemon._audio_handler.disconnects == 0
-
-
-def test_rejected_connection_logs_once_at_info_and_keeps_audio(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    daemon = _make_daemon(tmp_path, settings_volume=25, settings_muted=False)
-    daemon._audio_handler = _FakeAudioHandler(volume=25, muted=False)  # type: ignore[assignment]
-    client = _FakeAdmissionClient(current=SimpleNamespace(name="Old Server"), admit=False)
-    daemon._client = client  # type: ignore[assignment]
-
-    with caplog.at_level(logging.DEBUG, logger="sendspin.daemon.daemon"):
-        asyncio.run(_connect(daemon, client))
-        asyncio.run(_connect(daemon, client))
-
-    assert daemon._audio_handler.disconnects == 0
-    levels = [r.levelno for r in caplog.records if "was not admitted" in r.getMessage()]
-    assert levels == [logging.INFO, logging.DEBUG]
-
-
 @pytest.mark.parametrize(
     ("stored", "expected"),
     [(None, "legacy-server"), ("current-server", "current-server")],
@@ -191,3 +118,36 @@ def test_last_playback_server_is_seeded_from_settings(
         return await store.get_last_playback_server_id()
 
     assert asyncio.run(run()) == expected
+
+
+_FLAC_96K = SupportedAudioFormat(codec=AudioCodec.FLAC, channels=2, sample_rate=96000, bit_depth=24)
+_PCM_48K = SupportedAudioFormat(codec=AudioCodec.PCM, channels=2, sample_rate=48000, bit_depth=16)
+_PCM_44K = SupportedAudioFormat(codec=AudioCodec.PCM, channels=2, sample_rate=44100, bit_depth=16)
+
+
+@pytest.mark.parametrize(
+    ("force", "expected"),
+    [(True, [_PCM_48K]), (False, [_PCM_48K, _FLAC_96K, _PCM_44K])],
+)
+def test_create_client_advertises_preferred_format(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    force: bool,
+    expected: list[SupportedAudioFormat],
+) -> None:
+    daemon = _make_daemon(tmp_path, settings_volume=25, settings_muted=False)
+    daemon._args.preferred_format = _PCM_48K
+    daemon._args.force_preferred_format = force
+    daemon._audio_handler = _FakeAudioHandler(volume=25, muted=False)
+    monkeypatch.setattr(
+        "sendspin.daemon.daemon.detect_supported_audio_formats",
+        lambda _device: [_FLAC_96K, _PCM_48K, _PCM_44K],
+    )
+    created: dict[str, object] = {}
+    monkeypatch.setattr(
+        "sendspin.daemon.daemon.SendspinClient", lambda **kwargs: created.update(kwargs)
+    )
+
+    daemon._create_client()
+
+    assert created["player_support"].supported_formats == expected

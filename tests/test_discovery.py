@@ -1,4 +1,4 @@
-"""Tests for mDNS server discovery."""
+"""Tests for mDNS discovery."""
 
 from __future__ import annotations
 
@@ -8,7 +8,12 @@ from typing import Any
 
 import pytest
 
-from sendspin.discovery import SERVER_SERVICE_TYPE, _ServiceDiscoveryListener
+from sendspin.discovery import (
+    CLIENT_SERVICE_TYPE,
+    SERVER_SERVICE_TYPE,
+    _ClientDiscoveryListener,
+    _ServiceDiscoveryListener,
+)
 
 
 class _FakeZeroconf:
@@ -27,19 +32,31 @@ class _FakeZeroconf:
     ("properties", "expected_name"),
     [
         ({b"path": b"/sendspin", b"name": b"Living Room"}, "Living Room"),
-        ({b"path": b"/sendspin"}, "server-id"),
+        ({b"path": b"/sendspin", b"name": b""}, "device-id"),
+        ({b"path": b"/sendspin"}, "device-id"),
     ],
 )
-async def test_server_name_from_txt_record(
-    properties: dict[bytes, bytes | None], expected_name: str
+@pytest.mark.parametrize(
+    ("listener_cls", "service_type", "entries"),
+    [
+        (_ServiceDiscoveryListener, SERVER_SERVICE_TYPE, "servers"),
+        (_ClientDiscoveryListener, CLIENT_SERVICE_TYPE, "clients"),
+    ],
+)
+async def test_name_from_txt_record(
+    listener_cls: type[_ServiceDiscoveryListener | _ClientDiscoveryListener],
+    service_type: str,
+    entries: str,
+    properties: dict[bytes, bytes | None],
+    expected_name: str,
 ) -> None:
-    listener = _ServiceDiscoveryListener(asyncio.get_running_loop())
-    instance = f"server-id.{SERVER_SERVICE_TYPE}"
+    listener = listener_cls(asyncio.get_running_loop())
+    instance = f"device-id.{service_type}"
 
     await listener._process_service_info(
         _FakeZeroconf(properties),  # type: ignore[arg-type]
-        SERVER_SERVICE_TYPE,
+        service_type,
         instance,
     )
 
-    assert listener.servers[instance].name == expected_name
+    assert getattr(listener, entries)[instance].name == expected_name

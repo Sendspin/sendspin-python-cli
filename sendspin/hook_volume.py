@@ -19,9 +19,11 @@ class HookVolumeController:
     """Controls external volume via a user-provided script.
 
     The hook script receives the effective output volume as the last argument
-    in the range 0-100. When muted, the hook receives ``0`` while the logical
+    in the range 0-100. When muted, the hook receives ``0`` while the
     volume and mute state remain persisted separately in settings.
     """
+
+    reads_device_state = False
 
     def __init__(self, command: str, settings: ClientSettings) -> None:
         """Initialize the controller."""
@@ -33,7 +35,7 @@ class HookVolumeController:
         self._settings = settings
 
     async def set_state(self, volume: int, *, muted: bool) -> None:
-        """Set external volume and persist the logical state."""
+        """Set external volume and persist the state."""
         if not 0 <= volume <= 100:
             raise ValueError(f"Volume must be 0-100, got {volume}")
 
@@ -73,7 +75,7 @@ class HookVolumeController:
         self._settings.update(player_volume=volume, player_muted=muted)
 
     async def get_state(self) -> tuple[int, bool]:
-        """Return the persisted logical volume state."""
+        """Return the persisted volume state."""
         volume = max(0, min(100, self._settings.player_volume))
         muted = bool(self._settings.player_muted)
         return volume, muted

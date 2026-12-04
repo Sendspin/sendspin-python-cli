@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 from unittest.mock import patch
 
+import pytest
 import sounddevice
+from aiosendspin.models.player import SupportedAudioFormat
+from aiosendspin.models.types import AudioCodec
 
 import sendspin.audio_devices as _mod
 from sendspin.audio_devices import (
@@ -12,6 +16,7 @@ from sendspin.audio_devices import (
     _check_format,
     _try_alsa_device,
     detect_supported_audio_formats,
+    warn_if_no_required_format,
 )
 
 
@@ -175,3 +180,28 @@ def test_detect_supported_audio_formats_checks_complete_combinations():
         (_mod.AudioCodec.FLAC, 96000, 24, 2),
         (_mod.AudioCodec.PCM, 96000, 24, 2),
     ]
+
+
+@pytest.mark.parametrize(
+    ("fmt", "warns"),
+    [
+        (
+            SupportedAudioFormat(codec=AudioCodec.PCM, channels=2, sample_rate=48000, bit_depth=24),
+            True,
+        ),
+        (
+            SupportedAudioFormat(
+                codec=AudioCodec.FLAC, channels=2, sample_rate=48000, bit_depth=24
+            ),
+            False,
+        ),
+    ],
+)
+def test_warn_if_no_required_format(
+    caplog: pytest.LogCaptureFixture, fmt: SupportedAudioFormat, warns: bool
+) -> None:
+    """Only a list without any format every server must support logs a warning."""
+    with caplog.at_level(logging.WARNING, logger="sendspin.audio_devices"):
+        warn_if_no_required_format([fmt])
+
+    assert bool(caplog.records) == warns

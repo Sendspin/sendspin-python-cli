@@ -7,6 +7,7 @@ import contextlib
 import logging
 import signal
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -55,7 +56,11 @@ from PIL.Image import Image as PILImage
 
 from sendspin.artwork_connector import ArtworkHandler
 from sendspin.audio_connector import AudioStreamHandler
-from sendspin.audio_devices import AudioDevice, detect_supported_audio_formats
+from sendspin.audio_devices import (
+    AudioDevice,
+    detect_supported_audio_formats,
+    warn_if_no_required_format,
+)
 from sendspin.discovery import DiscoveredServer, ServiceDiscovery
 from sendspin.hooks import run_hook
 from sendspin.settings import ClientSettings
@@ -69,7 +74,7 @@ from sendspin.tui.visualizer import (
     SPECTRUM_SCALE,
     PeakEvent,
 )
-from sendspin.utils import create_task, get_device_info
+from sendspin.utils import STABLE_CONNECTION_S, create_task, get_device_info
 from sendspin.visualizer_connector import BeatHandler, PeakHandler, VisualizerHandler
 
 logger = logging.getLogger(__name__)
@@ -174,15 +179,18 @@ class ConnectionManager:
         self._max_backoff = max_backoff
         self._last_attempted_url = ""
         self._pending_server: DiscoveredServer | None = None  # URL set by user for server switch
+        self._switch_requested = asyncio.Event()
 
     def set_pending_server(self, server: DiscoveredServer) -> None:
         """Set a pending server for server switch."""
         self._pending_server = server
+        self._switch_requested.set()
 
     def consume_pending_server(self) -> DiscoveredServer | None:
         """Get and clear the pending server if set."""
         server = self._pending_server
         self._pending_server = None
+        self._switch_requested.clear()
         return server
 
     def set_last_attempted_url(self, url: str) -> None:
@@ -224,6 +232,21 @@ class ConnectionManager:
         ui.add_event(f"Connection error, retrying in {self._error_backoff:.0f}s...")
         await asyncio.sleep(self._error_backoff)
 
+    async def handle_short_connection(self, ui: SendspinUI, uptime: float) -> None:
+        """Wait out the error backoff after a short connection, unless a server switch is pending."""
+        if self._pending_server is not None:
+            return
+        logger.warning(
+            "Connection closed %.1fs after connecting, retrying in %.0fs. "
+            "Another player with the same client id may be connected.",
+            uptime,
+            self._error_backoff,
+        )
+        ui.set_disconnected(f"Connection closed, retrying in {self._error_backoff:.0f}s...")
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(self._switch_requested.wait(), self._error_backoff)
+        self.increase_backoff()
+
     async def discover_server(self) -> DiscoveredServer:
         """Wait for server to reappear on the network."""
         return await self._discovery.wait_for_server()
@@ -243,7 +266,9 @@ class AppArgs:
     output_delay_ms: float | None = None
     use_mpris: bool = True
     preferred_format: SupportedAudioFormat | None = None
+    force_preferred_format: bool = False
     volume_controller: VolumeController | None = None
+    max_volume: int = 100
     hook_start: str | None = None
     hook_stop: str | None = None
     manufacturer: str | None = None
@@ -498,6 +523,7 @@ class SendspinApp:
                 on_format_change=self._handle_format_change,
                 on_volume_change=self._on_volume_change,
                 volume_controller=args.volume_controller,
+                max_volume=args.max_volume,
             )
             await self._audio_handler.read_initial_volume()
 
@@ -506,9 +532,12 @@ class SendspinApp:
 
             # Detect supported audio formats for the output device
             supported_formats = detect_supported_audio_formats(args.audio_device)
-            if args.preferred_format is not None:
+            if args.preferred_format is not None and args.force_preferred_format:
+                supported_formats = [args.preferred_format]
+            elif args.preferred_format is not None:
                 supported_formats = [f for f in supported_formats if f != args.preferred_format]
                 supported_formats.insert(0, args.preferred_format)
+            warn_if_no_required_format(supported_formats)
             self._supported_formats = supported_formats
 
             self._client = self._create_client()
@@ -713,9 +742,9 @@ class SendspinApp:
                         continue
                     ui.add_event(f"Connected to {url}")
                     ui.set_connected(url)
-                    manager.reset_backoff()
                     manager.set_last_attempted_url(url)
                     self._settings.update(last_server_url=url)
+                connected_at = time.monotonic()
 
                 # Wait for disconnect
                 disconnect_event: asyncio.Event = asyncio.Event()
@@ -723,9 +752,15 @@ class SendspinApp:
                 unsubscribe = self._client.add_disconnect_listener(disconnect_event.set)
                 await disconnect_event.wait()
                 unsubscribe()
+                uptime = time.monotonic() - connected_at
 
                 # Connection dropped
                 await self._handle_disconnect("Connection lost")
+
+                if uptime < STABLE_CONNECTION_S:
+                    await manager.handle_short_connection(ui, uptime)
+                else:
+                    manager.reset_backoff()
 
                 # Check for pending URL from server selection first
                 pending_server = manager.consume_pending_server()
