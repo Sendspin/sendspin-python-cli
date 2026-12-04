@@ -91,6 +91,14 @@ class CommandHandler:
         if client is not None:
             await client.send_group_command(MediaCommand.MUTE, mute=muted)
 
+    async def seek_relative(self, offset_ms: int) -> None:
+        """Seek relative to the current position by a signed millisecond offset."""
+        if MediaCommand.SEEK_RELATIVE not in self._state.supported_commands:
+            return
+        client = self._get_client()
+        if client is not None:
+            await client.send_group_command(MediaCommand.SEEK_RELATIVE, offset_ms=offset_ms)
+
     async def cycle_repeat(self) -> None:
         """Cycle repeat mode: OFF -> ALL -> ONE -> OFF."""
         _REPEAT_CYCLE: dict[RepeatMode | None, MediaCommand] = {
@@ -169,6 +177,7 @@ async def keyboard_loop(
     shortcuts: dict[str, tuple[str | None, Callable[[], Awaitable[None] | None]]] = {
         # Letter keys
         " ": ("space", handler.toggle_play_pause),
+        "o": ("stop", lambda: handler.send_media_command(MediaCommand.STOP)),
         "m": ("mute", handler.toggle_player_mute),
         "g": ("switch", lambda: handler.send_media_command(MediaCommand.SWITCH)),
         "r": ("repeat", handler.cycle_repeat),
@@ -178,6 +187,9 @@ async def keyboard_loop(
         # Delay adjustment
         ",": ("delay-", lambda: handler.adjust_delay(-10)),
         ".": ("delay+", lambda: handler.adjust_delay(10)),
+        # Seek
+        "<": ("seek-back", lambda: handler.seek_relative(-10_000)),
+        ">": ("seek-forward", lambda: handler.seek_relative(10_000)),
         # Group volume/mute (uppercase M matched before lowercase fallback)
         "M": ("group-mute", handler.toggle_group_mute),
         # Arrow keys

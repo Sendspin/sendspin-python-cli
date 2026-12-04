@@ -20,6 +20,7 @@ def _fake_ui() -> SimpleNamespace:
         set_metadata=lambda **kwargs: None,
         set_progress=lambda *args: None,
         set_repeat_shuffle=lambda *args: None,
+        set_can_seek=lambda *args: None,
         add_event=lambda *args: None,
     )
 

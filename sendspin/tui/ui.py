@@ -114,6 +114,7 @@ class UIState:
     track_progress_ms: int | None = None
     track_duration_ms: int | None = None
     track_position_ms: Callable[[], int | None] | None = None
+    can_seek: bool = False
 
     # Volume
     volume: int | None = None
@@ -390,6 +391,8 @@ class SendspinUI:
         shortcuts.append(" prev  ", style=self._themed("dim"))
         shortcuts.append("<space>", style=self._shortcut_style("space"))
         shortcuts.append(f" {space_label}  ", style=self._themed("dim"))
+        shortcuts.append("o", style=self._shortcut_style("stop"))
+        shortcuts.append(" stop  ", style=self._themed("dim"))
         shortcuts.append("→", style=self._shortcut_style("next"))
         shortcuts.append(" next", style=self._themed("dim"))
         metadata_col.add_row(shortcuts)
@@ -526,13 +529,29 @@ class SendspinUI:
         title: str,
         default_border: str,
         expand: bool = False,
+        subtitle: Text | None = None,
     ) -> CachingPanel:
         """Build a Panel tinted with the current artwork palette when active."""
         border = self._palette_border_style() or default_border
         style = self._palette_panel_style()
         if style is None:
-            return CachingPanel(content, title=title, border_style=border, expand=expand)
-        return CachingPanel(content, title=title, border_style=border, style=style, expand=expand)
+            return CachingPanel(
+                content,
+                title=title,
+                subtitle=subtitle,
+                subtitle_align="left",
+                border_style=border,
+                expand=expand,
+            )
+        return CachingPanel(
+            content,
+            title=title,
+            subtitle=subtitle,
+            subtitle_align="left",
+            border_style=border,
+            style=style,
+            expand=expand,
+        )
 
     def _current_progress_ms(self) -> int:
         """Track position to draw, holding the last known one while the source has none."""
@@ -579,7 +598,21 @@ class SendspinUI:
         content.add_column(justify="right", no_wrap=True)
         content.add_row(bar, time_text_styled)
 
-        return self._make_panel(content, title="Progress", default_border="green", expand=expand)
+        shortcuts = None
+        if self._state.can_seek:
+            shortcuts = Text()
+            shortcuts.append("<", style=self._shortcut_style("seek-back"))
+            shortcuts.append("/", style=self._themed("dim"))
+            shortcuts.append(">", style=self._shortcut_style("seek-forward"))
+            shortcuts.append(" seek", style=self._themed("dim"))
+
+        return self._make_panel(
+            content,
+            title="Progress",
+            subtitle=shortcuts,
+            default_border="green",
+            expand=expand,
+        )
 
     def _build_volume_panel(self, *, expand: bool = False) -> Panel:
         """Build the volume panel."""
@@ -1104,6 +1137,7 @@ class SendspinUI:
                 narrow,
                 self._is_highlighted("prev"),
                 self._is_highlighted("space"),
+                self._is_highlighted("stop"),
                 self._is_highlighted("next"),
             ),
             lambda: self._build_now_playing_panel(expand=True),
@@ -1134,7 +1168,14 @@ class SendspinUI:
         else:
             progress = self._cached_panel(
                 "progress",
-                (self._current_progress_ms(), self._state.track_duration_ms, width),
+                (
+                    self._current_progress_ms(),
+                    self._state.track_duration_ms,
+                    width,
+                    self._state.can_seek,
+                    self._is_highlighted("seek-back"),
+                    self._is_highlighted("seek-forward"),
+                ),
                 lambda: self._build_progress_bar(expand=True),
             )
 
@@ -1333,6 +1374,11 @@ class SendspinUI:
         """Update repeat mode and shuffle state."""
         self._state.repeat_mode = repeat_mode
         self._state.shuffle = shuffle
+        self.refresh()
+
+    def set_can_seek(self, can_seek: bool) -> None:
+        """Show the seek hint only while the server accepts seek commands."""
+        self._state.can_seek = can_seek
         self.refresh()
 
     def set_visualizer_frame(

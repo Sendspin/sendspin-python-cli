@@ -661,6 +661,7 @@ class SendspinApp:
         logger.info(message)
         # The client rejects group commands until a server sends its controller state again.
         self._state.supported_commands = set()
+        self._ui.set_can_seek(False)
         self._ui.add_event(message)
         self._ui.set_disconnected(message)
         if self._visualizer_handler:
@@ -939,12 +940,14 @@ class SendspinApp:
             with ui.batch_update():
                 ui.set_volume(None, muted=None)
                 ui.set_repeat_shuffle(None, None)
+                ui.set_can_seek(False)
             return
         if isinstance(payload.controller, UndefinedField):
             return
 
         controller = payload.controller
         state.supported_commands = set(controller.supported_commands)
+        ui.set_can_seek(MediaCommand.SEEK_RELATIVE in state.supported_commands)
 
         volume_changed = controller.volume != state.volume
         mute_changed = controller.muted != state.muted
