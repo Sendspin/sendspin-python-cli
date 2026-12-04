@@ -601,10 +601,9 @@ class SendspinUI:
         shortcuts = None
         if self._state.can_seek:
             shortcuts = Text()
-            shortcuts.append("shift+", style=self._themed("dim"))
-            shortcuts.append("←", style=self._shortcut_style("seek-back"))
+            shortcuts.append("<", style=self._shortcut_style("seek-back"))
             shortcuts.append("/", style=self._themed("dim"))
-            shortcuts.append("→", style=self._shortcut_style("seek-forward"))
+            shortcuts.append(">", style=self._shortcut_style("seek-forward"))
             shortcuts.append(" seek", style=self._themed("dim"))
 
         return self._make_panel(

@@ -460,7 +460,7 @@ Hooks receive these environment variables:
 
 ### Seeking
 
-In the TUI, press Shift+Left to jump back 10 seconds and Shift+Right to jump forward 10 seconds. Seeking only works when the server allows it for the current media, which live streams often don't.
+In the TUI, press `<` to jump back 10 seconds and `>` to jump forward 10 seconds. Seeking only works when the server allows it for the current media, which live streams often don't.
 
 ### Visualizer
 

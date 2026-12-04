@@ -21,19 +21,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-_SHIFT_LEFT = "\x1b[1;2D"
-_SHIFT_RIGHT = "\x1b[1;2C"
-
-
-def read_key() -> str:
-    """Read one key press, completing the escape sequences that readchar cuts short."""
-    key = readchar.readkey()
-    if key == "\x1b[1;":
-        # Control sequences end with a byte from @ to ~.
-        while not "@" <= key[-1] <= "~":
-            key += readchar.readchar()
-    return key
-
 
 class CommandHandler:
     """Handles keyboard commands."""
@@ -200,6 +187,9 @@ async def keyboard_loop(
         # Delay adjustment
         ",": ("delay-", lambda: handler.adjust_delay(-10)),
         ".": ("delay+", lambda: handler.adjust_delay(10)),
+        # Seek
+        "<": ("seek-back", lambda: handler.seek_relative(-10_000)),
+        ">": ("seek-forward", lambda: handler.seek_relative(10_000)),
         # Group volume/mute (uppercase M matched before lowercase fallback)
         "M": ("group-mute", handler.toggle_group_mute),
         # Arrow keys
@@ -211,8 +201,6 @@ async def keyboard_loop(
             "next",
             lambda: handler.send_media_command(MediaCommand.NEXT),
         ),
-        _SHIFT_LEFT: ("seek-back", lambda: handler.seek_relative(-10_000)),
-        _SHIFT_RIGHT: ("seek-forward", lambda: handler.seek_relative(10_000)),
         readchar.key.UP: ("up", lambda: handler.change_player_volume(5)),
         readchar.key.DOWN: ("down", lambda: handler.change_player_volume(-5)),
         # Group volume
@@ -228,7 +216,7 @@ async def keyboard_loop(
         """Read keys on a daemon thread and forward them to the event loop."""
         while not stop_reader.is_set():
             try:
-                key = read_key()
+                key = readchar.readkey()
             except KeyboardInterrupt:
                 key = "\x03"
             except Exception:  # noqa: BLE001
