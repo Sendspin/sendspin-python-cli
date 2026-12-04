@@ -1,7 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import threading
+import time
 from types import SimpleNamespace
+
+from aiosendspin.client import AudioFormat, PCMFormat
+from aiosendspin.models.types import AudioCodec
 
 import sendspin.audio_connector as audio_connector
 from sendspin.audio_connector import AudioStreamHandler
@@ -525,3 +530,125 @@ def test_shutdown_applies_queued_external_volume(tmp_path) -> None:
         assert controller.calls == [(30, False), (40, False)]
 
     asyncio.run(exercise())
+
+
+class _FakePlayer:
+    """Records format switches and submits, and drains only once allowed."""
+
+    def __init__(self, *_: object, **__: object) -> None:
+        self.events: list[tuple[str, object]] = []
+        self.queued = 0
+        self.started = False
+        self.requires_start = True
+        self.drain_allowed = threading.Event()
+        self.drain_allowed.set()
+        _FakePlayer.instance = self
+
+    def set_volume(self, volume: int, *, muted: bool) -> None:
+        return
+
+    def set_format(self, fmt: object, device: object) -> None:
+        self.events.append(("format", fmt))
+        self.queued = 0
+        self.started = False
+
+    def submit(self, server_timestamp_us: int, payload: bytes) -> None:
+        self.events.append(("submit", server_timestamp_us))
+        self.queued += 1
+
+    def start_output(self) -> None:
+        self.started = self.queued > 0
+
+    def is_drained(self) -> bool:
+        if self.queued == 0:
+            return True
+        return (self.started or not self.requires_start) and self.drain_allowed.is_set()
+
+    def clear(self) -> None:
+        self.queued = 0
+
+    def stop(self) -> None:
+        return
+
+
+def _pcm(sample_rate: int, codec: AudioCodec = AudioCodec.PCM) -> AudioFormat:
+    return AudioFormat(codec, PCMFormat(sample_rate, 2, 16))
+
+
+def _run_worker(
+    monkeypatch, chunks: list[tuple[int, AudioFormat]], expected_events: int, setup=None
+) -> list[tuple[str, object]]:
+    monkeypatch.setattr(audio_connector, "AudioPlayer", _FakePlayer)
+    worker = audio_connector._AudioSyncWorker(
+        audio_device=SimpleNamespace(device_id=None),
+        use_software_volume=False,
+        volume=100,
+        muted=False,
+    )
+    worker.start(lambda ts: ts, lambda ts: ts)
+    deadline = time.monotonic() + 2.0
+    while not hasattr(_FakePlayer, "instance") and time.monotonic() < deadline:
+        time.sleep(0.001)
+    player = _FakePlayer.instance
+    if setup is not None:
+        setup(player)
+    for timestamp, fmt in chunks:
+        worker.submit_chunk(timestamp, b"\x00" * 4, fmt)
+    if not player.drain_allowed.is_set():
+        # The queue empties once the drain has moved the last chunk to its pending list.
+        while not worker._queue.empty() and time.monotonic() < deadline:
+            time.sleep(0.001)
+        player.drain_allowed.set()
+    while len(player.events) < expected_events and time.monotonic() < deadline:
+        time.sleep(0.001)
+    asyncio.run(worker.stop())
+    del _FakePlayer.instance
+    return player.events
+
+
+def test_format_change_before_stream_start_plays_old_audio_out(monkeypatch) -> None:
+    events = _run_worker(monkeypatch, [(1, _pcm(44_100)), (2, _pcm(96_000))], 4)
+
+    assert events == [
+        ("format", _pcm(44_100)),
+        ("submit", 1),
+        ("format", _pcm(96_000)),
+        ("submit", 2),
+    ]
+
+
+def test_second_format_change_during_drain_uses_its_own_format(monkeypatch) -> None:
+    def hold_drain(player: _FakePlayer) -> None:
+        player.requires_start = False
+        player.drain_allowed.clear()
+
+    chunks = [(1, _pcm(44_100)), (2, _pcm(96_000)), (3, _pcm(48_000))]
+    events = _run_worker(monkeypatch, chunks, 6, setup=hold_drain)
+
+    assert events == [
+        ("format", _pcm(44_100)),
+        ("submit", 1),
+        ("format", _pcm(96_000)),
+        ("submit", 2),
+        ("format", _pcm(48_000)),
+        ("submit", 3),
+    ]
+
+
+def test_codec_only_change_keeps_stream_open(monkeypatch) -> None:
+    decoded: list[bytes] = []
+
+    class _FakeDecoder:
+        def __init__(self, fmt: AudioFormat) -> None:
+            return
+
+        def decode(self, payload: bytes) -> bytes:
+            decoded.append(payload)
+            return payload
+
+    monkeypatch.setattr(audio_connector, "FlacDecoder", _FakeDecoder)
+    chunks = [(1, _pcm(48_000)), (2, _pcm(48_000, AudioCodec.FLAC))]
+    events = _run_worker(monkeypatch, chunks, 3)
+
+    assert events == [("format", _pcm(48_000)), ("submit", 1), ("submit", 2)]
+    assert len(decoded) == 1

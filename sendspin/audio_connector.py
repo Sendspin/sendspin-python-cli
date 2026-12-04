@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import collections
 import logging
 import queue
 import threading
@@ -184,15 +185,20 @@ class _AudioSyncWorker:
         flac_decoder: FlacDecoder | None = None
         software_volume = self._initial_volume
         software_muted = self._initial_muted
+        # Chunks received while draining, processed before newer queue items.
+        pending_chunks: collections.deque[_ChunkWorkItem] = collections.deque()
 
         if self._use_software_volume:
             player.set_volume(software_volume, muted=software_muted)
 
         while True:
-            try:
-                item = queue_obj.get()
-            except Exception:
-                break
+            if pending_chunks:
+                item: _AudioWorkItem = pending_chunks.popleft()
+            else:
+                try:
+                    item = queue_obj.get()
+                except Exception:
+                    break
 
             item_type = type(item)
 
@@ -218,10 +224,11 @@ class _AudioSyncWorker:
 
             chunk_item = cast(_ChunkWorkItem, item)
             fmt = chunk_item.fmt
-            if current_format != fmt:
+            if current_format is None or current_format.pcm_format != fmt.pcm_format:
                 # Format changed: drain old-format audio before switching
                 # to prevent pitch shift from old PCM played at new sample rate.
-                buffered_chunks: list[_ChunkWorkItem] = [chunk_item]
+                pending_chunks.appendleft(chunk_item)
+                player.start_output()
                 drained = player.is_drained()
                 deadline = time.monotonic() + 60.0
                 close_requested = False
@@ -243,7 +250,7 @@ class _AudioSyncWorker:
                             close_requested = True
                         else:
                             player.clear()
-                        buffered_chunks.clear()
+                        pending_chunks.clear()
                         drained = True
                         break
                     if drain_type is _SetVolumeWorkItem:
@@ -252,8 +259,7 @@ class _AudioSyncWorker:
                         software_muted = vol.muted
                         player.set_volume(software_volume, muted=software_muted)
                         continue
-                    # Buffer incoming new-format chunks during drain
-                    buffered_chunks.append(cast(_ChunkWorkItem, drain_item))
+                    pending_chunks.append(cast(_ChunkWorkItem, drain_item))
                     drained = player.is_drained()
 
                 if not drained:
@@ -265,9 +271,20 @@ class _AudioSyncWorker:
                     continue
 
                 current_format = fmt
+                flac_decoder = None
                 player.set_format(fmt, device=self._audio_device)
 
-                if fmt.codec == AudioCodec.FLAC:
+                if self._use_software_volume:
+                    player.set_volume(software_volume, muted=software_muted)
+                continue
+
+            if current_format != fmt:
+                current_format = fmt
+                flac_decoder = None
+
+            payload = chunk_item.audio_data
+            if fmt.codec == AudioCodec.FLAC:
+                if flac_decoder is None:
                     flac_decoder = FlacDecoder(fmt)
                     pcm_format = fmt.pcm_format
                     logger.info(
@@ -276,27 +293,6 @@ class _AudioSyncWorker:
                         pcm_format.bit_depth,
                         pcm_format.channels,
                     )
-                else:
-                    flac_decoder = None
-
-                if self._use_software_volume:
-                    player.set_volume(software_volume, muted=software_muted)
-
-                # Process buffered new-format chunks
-                for buffered in buffered_chunks:
-                    payload = buffered.audio_data
-                    if fmt.codec == AudioCodec.FLAC:
-                        assert flac_decoder is not None
-                        payload = flac_decoder.decode(payload)
-                        if not payload:
-                            continue
-                    player.submit(buffered.server_timestamp_us, payload)
-                continue
-
-            payload = chunk_item.audio_data
-            if fmt.codec == AudioCodec.FLAC:
-                if flac_decoder is None:
-                    flac_decoder = FlacDecoder(fmt)
                 payload = flac_decoder.decode(payload)
                 if not payload:
                     continue
