@@ -19,8 +19,8 @@ class ArtworkHandler:
     """Bridges between SendspinClient artwork frames and the TUI.
 
     Subscribes to artwork binary frames (album channel only), decodes them via
-    Pillow, and routes the latest image to a callback. Empty payloads, stream
-    end, and stream clear all collapse to ``on_image(None)``.
+    Pillow, and routes the latest image to a callback. Empty payloads and stream
+    end collapse to ``on_image(None)``.
     """
 
     def __init__(
@@ -31,11 +31,10 @@ class ArtworkHandler:
         self._unsubscribes: list[Callable[[], None]] = []
 
     def attach_client(self, client: SendspinClient) -> None:
-        """Register artwork, stream_end, and stream_clear listeners."""
+        """Register artwork and stream_end listeners."""
         self._unsubscribes = [
             client.add_artwork_listener(self._on_artwork_frame),
             client.add_stream_end_listener(self._on_stream_end),
-            client.add_stream_clear_listener(self._on_stream_clear),
         ]
 
     def detach(self) -> None:
@@ -60,11 +59,6 @@ class ArtworkHandler:
         self._on_image(image)
 
     def _on_stream_end(self, roles: list[str] | None) -> None:
-        if roles is not None and "artwork" not in roles:
-            return
-        self._on_image(None)
-
-    def _on_stream_clear(self, roles: list[str] | None) -> None:
         if roles is not None and "artwork" not in roles:
             return
         self._on_image(None)
