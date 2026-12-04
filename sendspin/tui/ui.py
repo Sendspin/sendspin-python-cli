@@ -117,7 +117,7 @@ class UIState:
 
     # Volume
     volume: int | None = None
-    muted: bool = False
+    muted: bool | None = None
     player_volume: int = 100
     player_muted: bool = False
     use_external_volume: bool = False
@@ -1298,12 +1298,10 @@ class SendspinUI:
         self._state.track_duration_ms = None
         self.refresh()
 
-    def set_volume(self, volume: int | None, *, muted: bool | None = None) -> None:
+    def set_volume(self, volume: int | None, *, muted: bool | None) -> None:
         """Update group volume."""
-        if volume is not None:
-            self._state.volume = volume
-        if muted is not None:
-            self._state.muted = muted
+        self._state.volume = volume
+        self._state.muted = muted
         self.refresh()
 
     def set_player_volume(self, volume: int, *, muted: bool) -> None:
