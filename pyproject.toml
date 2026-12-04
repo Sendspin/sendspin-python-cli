@@ -14,8 +14,8 @@ classifiers = [
   "Programming Language :: Python :: 3.13",
 ]
 dependencies = [
-  "aiosendspin[server]~=10.2.2",
-  "aiosendspin-mpris~=2.1.1",
+  "aiosendspin[server]~=12.0.0",
+  "aiosendspin-mpris~=3.0.0",
   "av>=15.0.0",
   "numpy>=1.26.0",
   "pillow>=10.0.0",

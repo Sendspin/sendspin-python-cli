@@ -406,6 +406,8 @@ Key options:
 The **server** decides when a source streams: a source stays idle until the server
 sends a `start` command, and stops on `stop` or disconnect.
 
+Source mode needs Music Assistant 2.11.0b12 or newer (or another server on aiosendspin 11).
+
 The input device stays open while the source runs, so it can tell the server whether the
 input has audio. With a microphone, the system's microphone indicator stays on.
 

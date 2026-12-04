@@ -10,7 +10,7 @@ from unittest.mock import patch
 import pytest
 
 from aiosendspin.models.core import ServerCommandPayload
-from aiosendspin.models.source import SourceCommandServerPayload
+from aiosendspin.models.source import SourceCommandPayload
 from aiosendspin.models.types import AudioCodec, SignalState
 
 from sendspin.audio_devices import InputDevice
@@ -276,14 +276,14 @@ async def test_handle_source_command_dispatches_start_stop() -> None:
     streamer, client = _make()
 
     streamer.handle_source_command(
-        ServerCommandPayload(source=SourceCommandServerPayload(command="start"))
+        ServerCommandPayload(source=SourceCommandPayload(command="start"))
     )
     await asyncio.sleep(0.05)
     assert streamer._streaming.is_set()  # noqa: SLF001
     assert client.capture.starts == 1
 
     streamer.handle_source_command(
-        ServerCommandPayload(source=SourceCommandServerPayload(command="stop"))
+        ServerCommandPayload(source=SourceCommandPayload(command="stop"))
     )
     await asyncio.sleep(0.05)
     assert not streamer._streaming.is_set()  # noqa: SLF001

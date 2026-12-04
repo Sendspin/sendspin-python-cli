@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any, Self
 
 from PIL.Image import Image as PILImage
-from aiosendspin.models.color import SessionUpdateColor
+from aiosendspin.models.color import ColorStatePayload
 from aiosendspin.models.types import PlaybackStateType, RepeatMode, UndefinedField
 from aiosendspin.models.visualizer import BeatTiming
 from rich.console import Console, ConsoleOptions, RenderResult
@@ -469,7 +469,7 @@ class SendspinUI:
             return None
         return f"{self._palette_fg()} on {bg}"
 
-    def update_palette(self, color: SessionUpdateColor | None) -> None:
+    def update_palette(self, color: ColorStatePayload | None) -> None:
         """Merge a color@v1 payload into state and invalidate cached panels."""
         # UndefinedField keeps current value, None clears, tuple sets.
         if color is None:

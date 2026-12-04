@@ -6,7 +6,7 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
-from aiosendspin.models.artwork import StreamArtworkChannelConfig, StreamStartArtwork
+from aiosendspin.models.artwork import StreamStartArtwork, StreamStartArtworkChannel
 from aiosendspin.models.core import StreamStartMessage, StreamStartPayload
 from aiosendspin.models.player import StreamStartPlayer
 from aiosendspin.models.types import ArtworkSource, AudioCodec, PictureFormat
@@ -21,7 +21,7 @@ from sendspin.tui.ui import SendspinUI
         StreamStartPayload(
             artwork=StreamStartArtwork(
                 channels=[
-                    StreamArtworkChannelConfig(
+                    StreamStartArtworkChannel(
                         source=ArtworkSource.ALBUM, format=PictureFormat.JPEG, width=256, height=256
                     )
                 ]

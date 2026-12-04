@@ -50,7 +50,7 @@ def test_position_holds_when_source_has_none() -> None:
 def test_paused_panel_follows_drawn_position() -> None:
     position = [10_000]
     ui = _ui(progress_ms=0, duration_ms=180_000, position_ms=lambda: position[0])
-    ui.set_playback_state(PlaybackStateType.PAUSED)
+    ui.set_playback_state(PlaybackStateType.STOPPED)
 
     def render_layout() -> str:
         return "".join(seg.text for seg in ui._console.render(ui._build_layout()))

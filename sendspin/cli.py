@@ -933,10 +933,6 @@ async def _run_source_mode(args: argparse.Namespace) -> int:
     """Run as a source client: capture a local input and stream it to a server."""
     from aiosendspin.client import SendspinClient as _SendspinClient
     from aiosendspin.client import PairingSupport
-    from aiosendspin.models.source import (
-        ClientHelloSourceSupport,
-        ClientHelloSourceFeatures,
-    )
     from aiosendspin.models.types import AudioCodec, Roles
 
     from sendspin.connections import ClientConnections
@@ -979,9 +975,6 @@ async def _run_source_mode(args: argparse.Namespace) -> int:
         channels=channels,
         signal_threshold_db=signal_threshold,
     )
-    # The capture format is announced per stream in client_stream/start; there is
-    # no format negotiation in client/hello.
-    support = ClientHelloSourceSupport(features=ClientHelloSourceFeatures(line_sense=True))
 
     async def display_pairing_code(pairing_code: str | None, *, grouped: str | None) -> None:
         if grouped is not None:
@@ -995,7 +988,6 @@ async def _run_source_mode(args: argparse.Namespace) -> int:
         pairing_support=PairingSupport(
             pairing_code_display=display_pairing_code, offer_static_pairing_code=False
         ),
-        source_support=support,
     )
     client.open_pairing_window()
     streamer = SourceStreamer(client, config)
