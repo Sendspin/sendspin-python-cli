@@ -123,11 +123,7 @@ def _check_format(device: AudioDevice, rate: int, channels: int, dtype: str) -> 
         )
         return True
     except (sounddevice.PortAudioError, ValueError):
-        # PortAudio raises ValueError (not PortAudioError) for device names it
-        # does not recognise, e.g. raw ALSA names such as hw:CARD=...,DEV=... .
-        # The device itself is valid -- _try_alsa_device() already accepted it --
-        # so treat an unprobeable format as unsupported here and let the caller
-        # fall back to its safe defaults instead of failing at startup.
+        # sounddevice raises ValueError when the name matches no PortAudio device.
         return False
 
 
@@ -358,6 +354,12 @@ def resolve_audio_device(device_arg: str | None) -> AudioDevice:
         # On Linux, try opening as a raw ALSA device name (e.g. dmix plugin)
         if sys.platform.startswith("linux"):
             device = _try_alsa_device(device_arg)
+            if device is None and device_arg in {name for name, _ in list_alsa_devices()}:
+                raise ValueError(
+                    f"Audio device '{device_arg}' is in 'aplay -L' but not in PortAudio's "
+                    "device list, so it can't be opened. "
+                    "Use a numbered device from 'sendspin audio-devices list'."
+                )
 
         if device is None:
             raise ValueError(f"Audio device '{device_arg}' not found.")
@@ -369,23 +371,17 @@ def resolve_audio_device(device_arg: str | None) -> AudioDevice:
 def _try_alsa_device(name: str) -> AudioDevice | None:
     """Try to open a raw ALSA device by name.
 
-    This allows using ALSA plugin devices (dmix, plug, etc.) that are not
-    enumerated by PortAudio but can be opened by name. This is needed for
-    setups like dual mono where multiple clients share hardware via dmix.
+    This allows using ALSA names that PortAudio lists only inside a longer
+    device name, such as hw:1,0 for "USB Audio (hw:1,0)".
 
     Returns:
         An AudioDevice if the ALSA device could be opened, None otherwise.
     """
     try:
         sounddevice.check_output_settings(device=name)
-    except sounddevice.PortAudioError:
+    except (sounddevice.PortAudioError, ValueError):
+        # sounddevice raises ValueError for names that match no PortAudio device.
         return None
-    except ValueError:
-        # PortAudio doesn't recognize this device name (e.g. hw:CARD=...,DEV=...).
-        # Validate it exists in ALSA before accepting it with safe defaults.
-        alsa_names = {dev_name for dev_name, _ in list_alsa_devices()}
-        if name not in alsa_names:
-            return None
 
     # Try to query device info from PortAudio
     try:

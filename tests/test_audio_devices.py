@@ -16,6 +16,7 @@ from sendspin.audio_devices import (
     _check_format,
     _try_alsa_device,
     detect_supported_audio_formats,
+    resolve_audio_device,
     warn_if_no_required_format,
 )
 
@@ -49,46 +50,24 @@ def test_try_alsa_device_returns_none_on_portaudio_error():
         assert _try_alsa_device("nonexistent") is None
 
 
-def test_try_alsa_device_accepts_hw_card_format_known_to_alsa():
-    """hw:CARD=...,DEV=... that PortAudio doesn't know but ALSA lists should work."""
-    alsa_list = [
-        (
-            "hw:CARD=sndrpihifiberry,DEV=0",
-            "snd_rpi_hifiberry_dacplus, HiFiBerry DAC+ HiFi",
-        ),
-    ]
+def test_resolve_audio_device_refuses_listed_alsa_name_portaudio_cannot_open(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A name from aplay -L that sounddevice can't match fails at startup, not at stream open."""
+    monkeypatch.setattr(_mod.sys, "platform", "linux")
     with (
+        patch.object(_mod, "query_devices", return_value=[]),
         patch.object(
             sounddevice,
             "check_output_settings",
-            side_effect=ValueError("not found"),
+            side_effect=ValueError("No output device matching 'default:CARD=S4'"),
         ),
         patch.object(
-            sounddevice,
-            "query_devices",
-            side_effect=ValueError("not found"),
+            _mod, "list_alsa_devices", return_value=[("default:CARD=S4", "Sound Blaster")]
         ),
-        patch.object(_mod, "list_alsa_devices", return_value=alsa_list),
+        pytest.raises(ValueError, match="not in PortAudio's device list"),
     ):
-        result = _try_alsa_device("hw:CARD=sndrpihifiberry,DEV=0")
-
-    assert result is not None
-    assert result.alsa_device_name == "hw:CARD=sndrpihifiberry,DEV=0"
-    assert result.output_channels == 2
-    assert result.sample_rate == 48000.0
-
-
-def test_try_alsa_device_returns_none_for_unknown_hw_card():
-    """hw:CARD=...,DEV=... not in ALSA list should return None."""
-    with (
-        patch.object(
-            sounddevice,
-            "check_output_settings",
-            side_effect=ValueError("not found"),
-        ),
-        patch.object(_mod, "list_alsa_devices", return_value=[]),
-    ):
-        assert _try_alsa_device("hw:CARD=nonexistent,DEV=0") is None
+        resolve_audio_device("default:CARD=S4")
 
 
 def test_try_alsa_device_uses_safe_defaults_when_query_fails():
@@ -108,30 +87,8 @@ def test_try_alsa_device_uses_safe_defaults_when_query_fails():
     assert result.sample_rate == 48000.0
 
 
-def test_try_alsa_device_accepts_alsa_only_device():
-    """ALSA-only device (e.g. bluealsa) not known to PortAudio should work."""
-    alsa_list = [("bluealsa", "Bluetooth Audio")]
-    with (
-        patch.object(
-            sounddevice,
-            "check_output_settings",
-            side_effect=ValueError("not found"),
-        ),
-        patch.object(
-            sounddevice,
-            "query_devices",
-            side_effect=ValueError("not found"),
-        ),
-        patch.object(_mod, "list_alsa_devices", return_value=alsa_list),
-    ):
-        result = _try_alsa_device("bluealsa")
-
-    assert result is not None
-    assert result.alsa_device_name == "bluealsa"
-
-
 def _alsa_only_device() -> AudioDevice:
-    """A device resolved by name that PortAudio cannot resolve itself."""
+    """A device opened by its ALSA name."""
     return AudioDevice(
         index=None,
         name="hw:CARD=sndrpihifiberry,DEV=0",
@@ -143,7 +100,7 @@ def _alsa_only_device() -> AudioDevice:
 
 
 def test_check_format_reports_unsupported_for_unknown_device_name():
-    """PortAudio raises ValueError for raw ALSA names; treat it as unsupported, not fatal."""
+    """A ValueError from sounddevice counts as an unsupported format, not a fatal error."""
     with patch.object(
         sounddevice,
         "check_output_settings",
