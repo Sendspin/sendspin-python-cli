@@ -251,9 +251,6 @@ class AudioPlayer:
         self._callback_time_total_us: int = 0  # Total callback time for averaging
         self._callback_count: int = 0  # Number of callbacks for averaging
 
-        # Thread-safe flag for deferred operations (audio thread → main thread)
-        self._clear_requested: bool = False
-
     def set_format(self, audio_format: AudioFormat, device: AudioDevice) -> None:
         """Configure the audio output format.
 
@@ -351,9 +348,6 @@ class AudioPlayer:
         """Drop all queued audio chunks."""
         if self._closed:
             return
-        # Clear deferred operation flag
-        self._clear_requested = False
-
         # Stop the audio stream (but don't close it) to release ALSA device
         # This allows the device to transition to 'closed' state when paused.
         # The stream restarts when new chunks arrive in submit().
@@ -426,18 +420,27 @@ class AudioPlayer:
         bytes_needed = frames * self._format.frame_size
         output_buffer = memoryview(outdata).cast("B")
 
-        if status:
-            # Detect underflow and request re-anchor (processed by main thread)
-            if status.input_underflow or status.output_underflow:
-                logger.warning("Audio underflow detected; requesting re-anchor")
-                self._clear_requested = True
-                # Fill buffer with silence and return early to avoid glitches
-                self._fill_silence(output_buffer, 0, bytes_needed)
-                return
+        underflow = status.input_underflow or status.output_underflow
+        if status and not underflow:
             logger.debug("Audio callback status: %s", status)
 
         # Capture exact DAC output time and update playback position
         self._update_playback_position_from_dac(time)
+
+        # Skip queued audio whose play time passed during the underflow.
+        if underflow:
+            cursor_before_us = self._server_ts_cursor_us
+            if (
+                self._playback_state == PlaybackState.PLAYING
+                and self._last_known_playback_position_us > 0
+                and cursor_before_us > 0
+            ):
+                behind_us = self._last_known_playback_position_us - cursor_before_us
+                self._skip_input_frames(behind_us * self._format.sample_rate // 1_000_000)
+            logger.warning(
+                "Audio underflow detected; skipped %.1f ms of queued audio",
+                (self._server_ts_cursor_us - cursor_before_us) / 1000.0,
+            )
 
         # Reanchor: snap read cursor to DAC-derived server time so the
         # cursor tracks actual playback position, not bytes-read position.
@@ -1134,12 +1137,6 @@ class AudioPlayer:
         """
         if self._closed:
             return
-
-        # Handle deferred operations from audio thread
-        if self._clear_requested:
-            self._clear_requested = False
-            self.clear()
-            logger.info("Cleared audio queue after underflow (deferred from audio thread)")
 
         if self._format is None:
             logger.debug("Audio format missing; dropping audio chunk")
