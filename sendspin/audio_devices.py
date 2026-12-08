@@ -308,6 +308,15 @@ def list_alsa_devices() -> list[tuple[str, str]]:
     return devices
 
 
+def list_openable_alsa_devices() -> list[tuple[str, str]]:
+    """List the ``aplay -L`` devices that PortAudio can open by name."""
+    return [
+        (name, description)
+        for name, description in list_alsa_devices()
+        if _try_alsa_device(name) is not None
+    ]
+
+
 def resolve_input_device(device_arg: str | None) -> InputDevice:
     """Resolve an input device by index or name prefix."""
     devices = query_input_devices()

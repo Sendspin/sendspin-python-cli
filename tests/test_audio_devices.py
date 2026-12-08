@@ -16,6 +16,7 @@ from sendspin.audio_devices import (
     _check_format,
     _try_alsa_device,
     detect_supported_audio_formats,
+    list_openable_alsa_devices,
     resolve_audio_device,
     warn_if_no_required_format,
 )
@@ -68,6 +69,23 @@ def test_resolve_audio_device_refuses_listed_alsa_name_portaudio_cannot_open(
         pytest.raises(ValueError, match="not in PortAudio's device list"),
     ):
         resolve_audio_device("default:CARD=S4")
+
+
+def test_list_openable_alsa_devices_drops_names_portaudio_cannot_open() -> None:
+    """The ALSA section of the device list only offers names --audio-device accepts."""
+
+    def check_output_settings(*, device: str) -> None:
+        if device != "pipewire":
+            raise ValueError(f"No output device matching {device!r}")
+
+    info = {"name": "pipewire", "max_output_channels": 64, "default_samplerate": 44100.0}
+    alsa_list = [("pipewire", "PipeWire Sound Server"), ("default:CARD=S4", "Sound Blaster")]
+    with (
+        patch.object(sounddevice, "check_output_settings", side_effect=check_output_settings),
+        patch.object(sounddevice, "query_devices", return_value=info),
+        patch.object(_mod, "list_alsa_devices", return_value=alsa_list),
+    ):
+        assert list_openable_alsa_devices() == [("pipewire", "PipeWire Sound Server")]
 
 
 def test_try_alsa_device_uses_safe_defaults_when_query_fails():
