@@ -88,7 +88,7 @@ class _ServiceDiscoveryListener:
 
     async def wait_for_next(self) -> DiscoveredServer:
         """Wait for the first server to be discovered."""
-        if self._next_result is None:
+        if self._next_result is None or self._next_result.done():
             self._next_result = self._loop.create_future()
         return await self._next_result
 

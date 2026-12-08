@@ -60,3 +60,19 @@ async def test_name_from_txt_record(
     )
 
     assert getattr(listener, entries)[instance].name == expected_name
+
+
+async def test_wait_for_next_after_a_cancelled_wait() -> None:
+    listener = _ServiceDiscoveryListener(asyncio.get_running_loop())
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(listener.wait_for_next(), 0.01)
+
+    next_server = asyncio.ensure_future(listener.wait_for_next())
+    await asyncio.sleep(0)
+    await listener._process_service_info(
+        _FakeZeroconf({b"path": b"/sendspin"}),  # type: ignore[arg-type]
+        SERVER_SERVICE_TYPE,
+        f"server-id.{SERVER_SERVICE_TYPE}",
+    )
+
+    assert (await next_server).url == "ws://192.168.1.10:8927/sendspin"
