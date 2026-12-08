@@ -269,7 +269,7 @@ sendspin --audio-device "MacBook"
 sendspin --audio-device dmixer
 ```
 
-This is useful for ALSA plugin devices (dmix, plug, etc.) that may not appear in the numbered PortAudio device list (though they may be shown in the ALSA devices section on Linux). For example, in a dual mono setup where two daemons share a single sound card via dmix, each daemon can target a different ALSA device that routes to a specific channel:
+This is useful for ALSA plugin devices (dmix, plug, etc.) defined in your ALSA configuration. For example, in a dual mono setup where two daemons share a single sound card via dmix, each daemon can target a different ALSA device that routes to a specific channel:
 
 ```bash
 # Room 1: left channel via dmix
@@ -282,6 +282,8 @@ sendspin daemon --name "Kitchen" --audio-device kitchen
 This requires an `/etc/asound.conf` with dmix and plug devices that route to the appropriate channels. See your ALSA documentation for details on configuring dmix.
 
 This is particularly useful when running `sendspin daemon` on headless devices or when you want to route audio to a specific output.
+
+ALSA names that PortAudio doesn't list, such as `default:CARD=S4`, can't be opened. Use the card's numbered device instead, or define a PCM for it in your ALSA configuration.
 
 ### Preferred Audio Format
 

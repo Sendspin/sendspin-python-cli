@@ -122,7 +122,7 @@ def list_audio_devices() -> None:
             sys.exit(1)
         raise
 
-    from sendspin.audio_devices import list_alsa_devices
+    from sendspin.audio_devices import list_openable_alsa_devices
 
     try:
         devices = query_devices()
@@ -146,7 +146,7 @@ def list_audio_devices() -> None:
         print(f"  sendspin daemon --audio-device {devices[0].index}")
 
     if sys.platform.startswith("linux"):
-        alsa_devices = list_alsa_devices()
+        alsa_devices = list_openable_alsa_devices()
         if alsa_devices:
             print("\nALSA devices (use by name with --audio-device):")
             print()
