@@ -129,6 +129,7 @@ Settings are stored in `~/.config/sendspin/`:
   "use_mpris": true,
   "use_hardware_volume": true,
   "max_volume": 100,
+  "keep_device_open": 0,
   "unpaired_access": true,
   "hook_set_volume": "/usr/local/bin/set-avr-volume",
   "manufacturer": "Acme Corp",
@@ -165,6 +166,7 @@ Settings are stored in `~/.config/sendspin/`:
 | `use_mpris` | boolean | TUI/daemon | Enable MPRIS integration (default: true) |
 | `use_hardware_volume` | boolean | TUI/daemon | Control hardware/system output volume instead of software volume (`--hardware-volume true/false`). Default: on for daemon (if available), off for TUI |
 | `max_volume` | integer | TUI/daemon | Output volume 1-100 that full volume plays at (`--max-volume`, default: 100). The server still sees 0-100 |
+| `keep_device_open` | integer or string | TUI/daemon | Seconds the audio device stays open after playback stops, or `"always"` (`--keep-device-open`, default: 0). See [Keeping the audio device open](#keeping-the-audio-device-open) |
 | `unpaired_access` | boolean | TUI/daemon | Allow servers to play on this client without pairing (`--unpaired-access true/false`, default: true). See [Pairing](#pairing) |
 | `hook_set_volume` | string | TUI/daemon | Script to run for external volume control (`--hook-set-volume`). Receives the effective volume 0-100 as the last argument |
 | `hook_start` | string | TUI/daemon | Command to run when audio stream starts |
@@ -348,6 +350,17 @@ sendspin --output-delay-ms 50
 `--static-delay-ms` still works as a deprecated alias for `--output-delay-ms`.
 
 > **Note:** A delay of 0ms works well in most cases. If audio is playing slightly too late, a small positive delay (e.g., 50ms) can help compensate for audio hardware latency. On compatible servers, delay can be configured remotely per player, so you shouldn't need to set this locally.
+
+### Keeping the audio device open
+
+Sendspin closes the audio device when playback stops. Some outputs click or need a moment to lock again each time the device closes, such as USB DACs with a muting relay and HDMI or S/PDIF receivers. For these, keep the device open and playing silence after playback stops:
+
+```bash
+sendspin --keep-device-open 30              # Close the device 30 seconds after playback stops
+sendspin daemon --keep-device-open always    # Keep the device open until the server disconnects
+```
+
+With `always`, the device stays open until the server connection drops or Sendspin exits. While the device is open, apps that need the device to themselves can't use it. `--hook-stop` still runs when playback stops. If the device is unplugged while it is held open, Sendspin keeps playing to the lost device until the hold runs out or the server connection drops.
 
 ### Daemon Mode
 

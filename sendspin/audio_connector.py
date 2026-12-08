@@ -10,7 +10,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 from aiosendspin.models.core import StreamStartMessage
 from aiosendspin.models.types import AudioCodec
@@ -231,7 +231,7 @@ class _AudioSyncWorker:
                 player.start_output()
                 drained = player.is_drained()
                 deadline = time.monotonic() + 60.0
-                close_requested = False
+                interrupted = False
 
                 while not drained and time.monotonic() < deadline:
                     try:
@@ -247,11 +247,12 @@ class _AudioSyncWorker:
                     if drain_type is _ClearWorkItem or drain_type is _CloseStreamWorkItem:
                         if drain_type is _CloseStreamWorkItem:
                             player.close_stream()
-                            close_requested = True
+                            current_format = None
                         else:
                             player.clear()
                         pending_chunks.clear()
                         drained = True
+                        interrupted = True
                         break
                     if drain_type is _SetVolumeWorkItem:
                         vol = cast(_SetVolumeWorkItem, drain_item)
@@ -266,8 +267,7 @@ class _AudioSyncWorker:
                     logger.warning("Drain timeout during format switch; forcing clear")
                     player.clear()
 
-                if close_requested:
-                    current_format = None
+                if interrupted:
                     continue
 
                 current_format = fmt
@@ -324,6 +324,7 @@ class AudioStreamHandler:
         on_volume_change: Callable[[int, bool], None] | None = None,
         volume_controller: VolumeController | None = None,
         max_volume: int = 100,
+        keep_device_open: int | Literal["always"] = 0,
     ) -> None:
         """Initialize the audio stream handler.
 
@@ -336,8 +337,11 @@ class AudioStreamHandler:
             on_volume_change: Callback for volume changes.
             volume_controller: Optional external volume controller backend.
             max_volume: Output volume (1-100) that logical 100% maps to.
+            keep_device_open: Seconds the audio device stays open after a stream ends, or "always".
         """
         self._max_volume = max_volume
+        self._keep_device_open = keep_device_open
+        self._device_close: asyncio.TimerHandle | None = None
         self._audio_device = audio_device
         self._volume = volume
         self._muted = muted
@@ -552,6 +556,7 @@ class AudioStreamHandler:
             self._audio_worker = None
             self._start_audio_worker(self._client)
 
+        self._cancel_device_close()
         self._clear_audio_worker()
 
         if not self._stream_active:
@@ -560,18 +565,31 @@ class AudioStreamHandler:
                 self._on_event("start")
 
     def _on_stream_end(self, roles: list[str] | None) -> None:
-        """Handle stream end by closing the audio stream to release the audio device."""
+        """Handle stream end by releasing the audio device, or holding it open."""
         if roles is not None and "player" not in roles:
             return
 
         worker = self._audio_worker
         if worker is not None and worker.is_running():
-            worker.close_stream()
+            self._cancel_device_close()
+            if self._keep_device_open == 0:
+                worker.close_stream()
+            else:
+                worker.clear()
+                if self._keep_device_open != "always":
+                    self._device_close = asyncio.get_running_loop().call_later(
+                        self._keep_device_open, worker.close_stream
+                    )
 
         if self._stream_active:
             self._stream_active = False
             if self._on_event:
                 self._on_event("stop")
+
+    def _cancel_device_close(self) -> None:
+        if self._device_close is not None:
+            self._device_close.cancel()
+            self._device_close = None
 
     def _on_stream_clear(self, roles: list[str] | None) -> None:
         """Handle stream clear by clearing audio queue (e.g., for seek operations)."""
@@ -584,6 +602,7 @@ class AudioStreamHandler:
 
     async def handle_disconnect(self) -> None:
         """Reset connection-scoped audio state after a disconnect."""
+        self._cancel_device_close()
         if self._stream_active:
             self._stream_active = False
             if self._on_event:
