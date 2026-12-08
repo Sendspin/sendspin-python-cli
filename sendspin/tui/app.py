@@ -228,10 +228,17 @@ class ConnectionManager:
         """Increase the backoff duration for the next retry."""
         self._error_backoff = min(self._error_backoff * 2, self._max_backoff)
 
-    async def handle_error_backoff(self, ui: SendspinUI) -> None:
-        """Sleep for error backoff duration."""
+    async def handle_error_backoff(self, ui: SendspinUI) -> bool:
+        """Wait out the error backoff and return whether a server appeared on mDNS meanwhile."""
         ui.add_event(f"Connection error, retrying in {self._error_backoff:.0f}s...")
-        await asyncio.sleep(self._error_backoff)
+        if self._discovery.get_servers():
+            await asyncio.sleep(self._error_backoff)
+            return False
+        try:
+            await asyncio.wait_for(self._discovery.wait_for_server(), self._error_backoff)
+        except TimeoutError:
+            return False
+        return True
 
     async def handle_short_connection(self, ui: SendspinUI, uptime: float) -> None:
         """Wait out the error backoff after a short connection, unless a server switch is pending."""
@@ -806,14 +813,15 @@ class SendspinApp:
                     manager.get_error_backoff(),
                 )
 
-                await manager.handle_error_backoff(ui)
+                server_appeared = await manager.handle_error_backoff(ui)
 
                 # Check if URL changed while sleeping
-                if servers := discovery.get_servers():
-                    current_url = servers[0].url
-                    new_url, _ = manager.update_backoff_and_url(current_url)
-                    if new_url:
-                        url = new_url
+                servers = discovery.get_servers()
+                new_url, _ = manager.update_backoff_and_url(servers[0].url if servers else None)
+                if new_url:
+                    url = new_url
+                elif server_appeared:
+                    manager.reset_backoff()
             except Exception:
                 # Unexpected errors - log with full traceback
                 logger.exception("Unexpected error")
