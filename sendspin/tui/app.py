@@ -18,7 +18,6 @@ if TYPE_CHECKING:
 
     from sendspin.volume_controller import VolumeController
 
-from aiohttp import ClientError
 from aiosendspin.client import PairingSupport, SendspinClient
 from aiosendspin.models.artwork import ArtworkChannel, ArtworkStatePayload
 from aiosendspin.models.core import (
@@ -61,6 +60,7 @@ from sendspin.audio_devices import (
     detect_supported_audio_formats,
     warn_if_no_required_format,
 )
+from sendspin.connections import RETRYABLE_CONNECTION_ERRORS
 from sendspin.discovery import DiscoveredServer, ServiceDiscovery
 from sendspin.hooks import run_hook
 from sendspin.settings import ClientSettings
@@ -607,7 +607,7 @@ class SendspinApp:
                     return 0
                 except ServerSwitchRequested:
                     pass  # New server already set in state, fall through to connection loop
-                except (TimeoutError, OSError, ClientError):
+                except RETRYABLE_CONNECTION_ERRORS:
                     self._state.selected_server = None
                     self._ui.add_event("Last server unavailable, searching...")
 
@@ -798,8 +798,8 @@ class SendspinApp:
                 ui.add_event(f"Reconnecting to {url}...")
                 ui.set_disconnected(f"Reconnecting to {url}...")
 
-            except (TimeoutError, OSError, ClientError) as e:
-                # Network-related errors - log cleanly
+            except RETRYABLE_CONNECTION_ERRORS as e:
+                # Connection errors - log cleanly
                 logger.debug(
                     "Connection error (%s), retrying in %.0fs",
                     type(e).__name__,

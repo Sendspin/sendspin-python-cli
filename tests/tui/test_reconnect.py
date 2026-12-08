@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 from aiosendspin.models.types import MediaCommand
 from aiosendspin.noise import Identity, InMemoryClientPairingStore
+from aiosendspin.noise.driver import HandshakeAbortedError
 
 from sendspin.discovery import DiscoveredServer
 from sendspin.settings import ClientSettings
@@ -31,6 +32,18 @@ class _ScriptedClient:
         self._clock[0] += self._uptimes.pop(0)
         asyncio.get_running_loop().call_soon(callback)
         return lambda: None
+
+
+class _FailingClient:
+    """Client whose connection attempts raise the next error, then stops the loop."""
+
+    def __init__(self, errors: list[Exception]) -> None:
+        self._errors = errors
+
+    async def connect(self, _url: str) -> None:
+        if not self._errors:
+            raise asyncio.CancelledError
+        raise self._errors.pop(0)
 
 
 class _SlowCleanupAudioHandler:
@@ -92,6 +105,29 @@ def test_reconnect_backs_off_only_after_short_connections(
         asyncio.run(app._connection_loop())
 
     assert waits == [1.0, 2.0, 1.0]
+
+
+def _record_sleeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    sleeps: list[float] = []
+
+    async def fake_sleep(delay: float) -> None:
+        sleeps.append(delay)
+
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    return sleeps
+
+
+def test_handshake_and_runtime_errors_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, _client, _ui = _make_app(tmp_path, monkeypatch, [])
+    app._client = _FailingClient([HandshakeAbortedError(), RuntimeError("connection closed")])
+    sleeps = _record_sleeps(monkeypatch)
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(app._connection_loop())
+
+    assert len(sleeps) == 2
 
 
 def test_server_switch_during_backoff_connects_without_waiting(
