@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from aiosendspin.models.types import MediaCommand
 from aiosendspin.noise import Identity, InMemoryClientPairingStore
+from aiosendspin.noise.driver import HandshakeAbortedError
 
 from sendspin.discovery import DiscoveredServer
 from sendspin.settings import ClientSettings
@@ -31,6 +32,35 @@ class _ScriptedClient:
         self._clock[0] += self._uptimes.pop(0)
         asyncio.get_running_loop().call_soon(callback)
         return lambda: None
+
+
+class _FailingClient:
+    """Client whose connection attempts raise the next error, then stops the loop."""
+
+    def __init__(self, errors: list[Exception]) -> None:
+        self._errors = errors
+
+    async def connect(self, _url: str) -> None:
+        if not self._errors:
+            raise asyncio.CancelledError
+        raise self._errors.pop(0)
+
+
+class _FakeDiscovery:
+    """mDNS that announces the given server during each wait, or lets the wait time out."""
+
+    def __init__(self) -> None:
+        self.announces: DiscoveredServer | None = None
+        self._servers: list[DiscoveredServer] = []
+
+    def get_servers(self) -> list[DiscoveredServer]:
+        return list(self._servers)
+
+    async def wait_for_server(self) -> DiscoveredServer:
+        if self.announces is None:
+            raise TimeoutError
+        self._servers.append(self.announces)
+        return self.announces
 
 
 class _SlowCleanupAudioHandler:
@@ -65,6 +95,9 @@ def _make_app(
         use_mpris=False,
     )
     app = SendspinApp(args)
+    discovery = _FakeDiscovery()
+    app._discovery = discovery
+    app._connection_manager._discovery = discovery
     clock = [0.0]
     client = _ScriptedClient(uptimes, clock)
     app._client = client
@@ -92,6 +125,62 @@ def test_reconnect_backs_off_only_after_short_connections(
         asyncio.run(app._connection_loop())
 
     assert waits == [1.0, 2.0, 1.0]
+
+
+def _record_waits(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    waits: list[float] = []
+
+    async def fake_sleep(delay: float) -> None:
+        waits.append(delay)
+
+    async def fake_wait_for(awaitable: Awaitable[object], timeout: float) -> object:
+        waits.append(timeout)
+        return await awaitable
+
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    monkeypatch.setattr(asyncio, "wait_for", fake_wait_for)
+    return waits
+
+
+def test_handshake_and_runtime_errors_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, _client, _ui = _make_app(tmp_path, monkeypatch, [])
+    app._client = _FailingClient([HandshakeAbortedError(), RuntimeError("connection closed")])
+    waits = _record_waits(monkeypatch)
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(app._connection_loop())
+
+    assert len(waits) == 2
+
+
+def test_failed_attempts_double_the_backoff_without_mdns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, _client, _ui = _make_app(tmp_path, monkeypatch, [])
+    app._client = _FailingClient([OSError(), OSError(), OSError()])
+    waits = _record_waits(monkeypatch)
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(app._connection_loop())
+
+    assert waits == [1.0, 2.0, 4.0]
+
+
+def test_server_reappearing_on_mdns_ends_the_wait_and_resets_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, _client, _ui = _make_app(tmp_path, monkeypatch, [])
+    app._client = _FailingClient([OSError(), OSError()])
+    app._connection_manager._error_backoff = 64.0
+    app._discovery.announces = DiscoveredServer.from_url("A", "ws://server-a/sendspin")
+    waits = _record_waits(monkeypatch)
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(app._connection_loop())
+
+    assert waits == [64.0, 1.0]
 
 
 def test_server_switch_during_backoff_connects_without_waiting(
