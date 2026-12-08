@@ -229,8 +229,18 @@ class ConnectionManager:
         self._error_backoff = min(self._error_backoff * 2, self._max_backoff)
 
     async def handle_error_backoff(self, ui: SendspinUI) -> bool:
-        """Wait out the error backoff and return whether a server appeared on mDNS meanwhile."""
+        """Wait out the error backoff unless a server switch is requested, and return whether a server appeared on mDNS."""
         ui.add_event(f"Connection error, retrying in {self._error_backoff:.0f}s...")
+        wait = asyncio.create_task(self._wait_out_error_backoff())
+        switch = asyncio.create_task(self._switch_requested.wait())
+        try:
+            await asyncio.wait([wait, switch], return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            wait.cancel()
+            switch.cancel()
+        return wait.done() and wait.result()
+
+    async def _wait_out_error_backoff(self) -> bool:
         if self._discovery.get_servers():
             await asyncio.sleep(self._error_backoff)
             return False
@@ -815,6 +825,10 @@ class SendspinApp:
                 )
 
                 server_appeared = await manager.handle_error_backoff(ui)
+
+                if self._switch_to_pending_server():
+                    url = self._state.selected_server.url
+                    continue
 
                 # Check if URL changed while sleeping
                 servers = discovery.get_servers()
