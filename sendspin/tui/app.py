@@ -695,17 +695,23 @@ class SendspinApp:
             await self._connect_task
         except asyncio.CancelledError:
             # Check if cancelled due to server switch
-            pending = self._connection_manager.consume_pending_server()
-            if pending:
-                self._state.selected_server = pending
-                self._connection_manager.reset_backoff()
-                if self._ui:
-                    self._ui.add_event(f"Switching to {pending.url}...")
-                    self._ui.set_disconnected(f"Switching to {pending.url}...")
+            if self._switch_to_pending_server():
                 raise ServerSwitchRequested from None
             raise
         finally:
             self._connect_task = None
+
+    def _switch_to_pending_server(self) -> bool:
+        """Select the server picked in the server selector, if any, and reset the backoff."""
+        pending = self._connection_manager.consume_pending_server()
+        if pending is None:
+            return False
+        self._state.selected_server = pending
+        self._connection_manager.reset_backoff()
+        if self._ui:
+            self._ui.add_event(f"Switching to {pending.url}...")
+            self._ui.set_disconnected(f"Switching to {pending.url}...")
+        return True
 
     def _cancel_connect(self) -> bool:
         """Cancel any in-progress connection attempt.
@@ -774,13 +780,8 @@ class SendspinApp:
                     manager.reset_backoff()
 
                 # Check for pending URL from server selection first
-                pending_server = manager.consume_pending_server()
-                if pending_server:
-                    self._state.selected_server = pending_server
-                    url = pending_server.url
-                    manager.reset_backoff()
-                    ui.add_event(f"Switching to {url}...")
-                    ui.set_disconnected(f"Switching to {url}...")
+                if self._switch_to_pending_server():
+                    url = self._state.selected_server.url
                     continue
 
                 # If URL was provided via --url, reconnect directly without mDNS
