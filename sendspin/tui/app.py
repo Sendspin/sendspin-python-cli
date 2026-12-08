@@ -229,8 +229,18 @@ class ConnectionManager:
         self._error_backoff = min(self._error_backoff * 2, self._max_backoff)
 
     async def handle_error_backoff(self, ui: SendspinUI) -> bool:
-        """Wait out the error backoff and return whether a server appeared on mDNS meanwhile."""
+        """Wait out the error backoff unless a server switch is requested, and return whether a server appeared on mDNS."""
         ui.add_event(f"Connection error, retrying in {self._error_backoff:.0f}s...")
+        wait = asyncio.create_task(self._wait_out_error_backoff())
+        switch = asyncio.create_task(self._switch_requested.wait())
+        try:
+            await asyncio.wait([wait, switch], return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            wait.cancel()
+            switch.cancel()
+        return wait.done() and wait.result()
+
+    async def _wait_out_error_backoff(self) -> bool:
         if self._discovery.get_servers():
             await asyncio.sleep(self._error_backoff)
             return False
@@ -695,17 +705,23 @@ class SendspinApp:
             await self._connect_task
         except asyncio.CancelledError:
             # Check if cancelled due to server switch
-            pending = self._connection_manager.consume_pending_server()
-            if pending:
-                self._state.selected_server = pending
-                self._connection_manager.reset_backoff()
-                if self._ui:
-                    self._ui.add_event(f"Switching to {pending.url}...")
-                    self._ui.set_disconnected(f"Switching to {pending.url}...")
+            if self._switch_to_pending_server():
                 raise ServerSwitchRequested from None
             raise
         finally:
             self._connect_task = None
+
+    def _switch_to_pending_server(self) -> bool:
+        """Select the server picked in the server selector, if any, and reset the backoff."""
+        pending = self._connection_manager.consume_pending_server()
+        if pending is None:
+            return False
+        self._state.selected_server = pending
+        self._connection_manager.reset_backoff()
+        if self._ui:
+            self._ui.add_event(f"Switching to {pending.url}...")
+            self._ui.set_disconnected(f"Switching to {pending.url}...")
+        return True
 
     def _cancel_connect(self) -> bool:
         """Cancel any in-progress connection attempt.
@@ -774,13 +790,8 @@ class SendspinApp:
                     manager.reset_backoff()
 
                 # Check for pending URL from server selection first
-                pending_server = manager.consume_pending_server()
-                if pending_server:
-                    self._state.selected_server = pending_server
-                    url = pending_server.url
-                    manager.reset_backoff()
-                    ui.add_event(f"Switching to {url}...")
-                    ui.set_disconnected(f"Switching to {url}...")
+                if self._switch_to_pending_server():
+                    url = self._state.selected_server.url
                     continue
 
                 # If URL was provided via --url, reconnect directly without mDNS
@@ -814,6 +825,10 @@ class SendspinApp:
                 )
 
                 server_appeared = await manager.handle_error_backoff(ui)
+
+                if self._switch_to_pending_server():
+                    url = self._state.selected_server.url
+                    continue
 
                 # Check if URL changed while sleeping
                 servers = discovery.get_servers()
