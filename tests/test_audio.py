@@ -126,7 +126,43 @@ def test_set_format_waits_for_close_after_stream_end(monkeypatch) -> None:
     player.close_stream()
     player.set_format(_pcm_format(96_000), device=device)
 
-    assert rates_at_stop == [44_100, 44_100]
+    assert rates_at_stop == [44_100]
+
+
+def test_clear_keeps_a_started_stream_running(monkeypatch) -> None:
+    monkeypatch.setattr(sendspin.audio.sounddevice, "RawOutputStream", _FakeOutputStream)
+    player = AudioPlayer(lambda ts: ts, lambda ts: ts, now_us=lambda: 0)
+    player.set_format(_pcm_format(48_000), device=SimpleNamespace(device_id=None))
+    calls: list[str] = []
+    player._stream.start = lambda: calls.append("start")  # noqa: SLF001
+    player._stream.stop = lambda: calls.append("stop")  # noqa: SLF001
+    player.submit(1_000_000, b"\x00" * 4 * 480)
+    player.start_output()
+
+    player.clear()
+    player.submit(2_000_000, b"\x00" * 4 * 480)
+    player.start_output()
+    player._stream_executor.shutdown(wait=True)  # noqa: SLF001
+
+    assert calls == ["start"]
+
+
+def test_set_format_after_stream_end_starts_the_new_stream(monkeypatch) -> None:
+    monkeypatch.setattr(sendspin.audio.sounddevice, "RawOutputStream", _FakeOutputStream)
+    device = SimpleNamespace(device_id=None)
+    player = AudioPlayer(lambda ts: ts, lambda ts: ts, now_us=lambda: 0)
+    player.set_format(_pcm_format(48_000), device=device)
+    player.submit(1_000_000, b"\x00" * 4 * 480)
+    player.start_output()
+
+    player.close_stream()
+    player.set_format(_pcm_format(48_000), device=device)
+    stream = player._stream  # noqa: SLF001
+    player.submit(2_000_000, b"\x00" * 4 * 480)
+    player.start_output()
+    player._stream_executor.shutdown(wait=True)  # noqa: SLF001
+
+    assert stream.started
 
 
 def test_start_output_starts_stream_below_startup_buffer(monkeypatch) -> None:

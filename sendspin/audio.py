@@ -337,10 +337,9 @@ class AudioPlayer:
     def close_stream(self) -> None:
         """Drop queued audio and fully close the stream to release the device.
 
-        Unlike clear(), which only stops the stream (leaving the device FD open),
-        this fully closes the PortAudio stream. Call when the server signals
-        end-of-stream; the stream will be recreated by set_format() when the
-        next track begins.
+        Unlike clear(), which leaves the stream running, this fully closes the
+        PortAudio stream. Call when the server signals end-of-stream; the
+        stream will be recreated by set_format() when the next track begins.
         """
         if self._closed:
             return
@@ -353,14 +352,6 @@ class AudioPlayer:
             return
         # Clear deferred operation flag
         self._clear_requested = False
-
-        # Stop the audio stream (but don't close it) to release ALSA device
-        # This allows the device to transition to 'closed' state when paused.
-        # The stream restarts when new chunks arrive in submit().
-        self._stream_started = False
-        stream = self._stream
-        if stream is not None:
-            self._stream_executor.submit(self._call_stream, stream.stop)
 
         # Drain all queued chunks
         while True:
@@ -467,7 +458,10 @@ class AudioPlayer:
                 )
 
             # If still waiting after gating, fill remaining buffer with silence
-            if self._playback_state == PlaybackState.WAITING_FOR_START:
+            if self._playback_state in (
+                PlaybackState.INITIALIZING,
+                PlaybackState.WAITING_FOR_START,
+            ):
                 if bytes_written < bytes_needed:
                     silence_bytes = bytes_needed - bytes_written
                     self._fill_silence(output_buffer, bytes_written, silence_bytes)
@@ -1292,6 +1286,7 @@ class AudioPlayer:
         """Close the audio output stream."""
         stream = self._stream
         self._stream = None
+        self._stream_started = False
         if stream is not None:
             self._stream_executor.submit(self._call_stream, stream.stop, stream.close)
 
