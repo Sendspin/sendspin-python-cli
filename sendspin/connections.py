@@ -19,6 +19,15 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# The errors a failed `SendspinClient.connect()` raises.
+RETRYABLE_CONNECTION_ERRORS = (
+    TimeoutError,
+    OSError,
+    ClientError,
+    RuntimeError,
+    HandshakeAbortedError,
+)
+
 
 class ClientConnections:
     """Keep a client connected, by dialing a server or by admitting servers that dial in."""
@@ -67,16 +76,9 @@ class ClientConnections:
 
                 logger.info("Reconnecting to %s", url)
 
-            except (
-                TimeoutError,
-                OSError,
-                ClientError,
-                RuntimeError,
-                HandshakeAbortedError,
-            ) as e:
-                # Retry the same connection errors as aiosendspin's own client. Any other error
-                # is a bug and propagates, so the process exits non-zero and its service can
-                # restart it.
+            except RETRYABLE_CONNECTION_ERRORS as e:
+                # Any other error is a bug and propagates, so the process exits non-zero and its
+                # service can restart it.
                 logger.warning(
                     "Connection error (%s), retrying in %.0fs",
                     type(e).__name__,
