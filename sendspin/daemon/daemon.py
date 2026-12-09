@@ -7,7 +7,7 @@ import contextlib
 import logging
 import signal
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from aiosendspin.client import PairingSupport, SendspinClient
 from aiosendspin.models.core import ServerCommandPayload
@@ -51,6 +51,7 @@ class DaemonArgs:
     force_preferred_format: bool = False
     volume_controller: VolumeController | None = None
     max_volume: int = 100
+    keep_device_open: int | Literal["always"] = 0
     hook_start: str | None = None
     hook_stop: str | None = None
     manufacturer: str | None = None
@@ -170,6 +171,7 @@ class SendspinDaemon:
             on_volume_change=self._on_volume_change,
             volume_controller=self._args.volume_controller,
             max_volume=self._args.max_volume,
+            keep_device_open=self._args.keep_device_open,
         )
         await self._audio_handler.read_initial_volume()
         await self._audio_handler.start_volume_monitor()

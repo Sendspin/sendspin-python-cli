@@ -79,6 +79,14 @@ def _max_volume_arg(v: str) -> int:
     return value
 
 
+def _keep_device_open_arg(v: str) -> int | Literal["always"]:
+    if v == "always":
+        return "always"
+    if not v.isdecimal():
+        raise argparse.ArgumentTypeError("must be 0 or more seconds, or always")
+    return int(v)
+
+
 def arg_str_to_bool(v: str) -> bool:
     s = v.lower()
     if s == "true":
@@ -298,6 +306,13 @@ def _add_player_runtime_options(target: ArgumentTarget, *, suppress_defaults: bo
         default=default,
         metavar="1-100",
         help="Output volume 1-100 that full volume plays at (default: 100)",
+    )
+    target.add_argument(
+        "--keep-device-open",
+        type=_keep_device_open_arg,
+        default=default,
+        metavar="SECONDS|always",
+        help="Seconds the audio device stays open after playback stops, or always (default: 0)",
     )
     target.add_argument(
         "--unpaired-access",
@@ -656,6 +671,13 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="1-100",
         help="Output volume 1-100 that full volume plays at (default: 100)",
+    )
+    daemon_parser.add_argument(
+        "--keep-device-open",
+        type=_keep_device_open_arg,
+        default=None,
+        metavar="SECONDS|always",
+        help="Seconds the audio device stays open after playback stops, or always (default: 0)",
     )
     daemon_parser.add_argument(
         "--hardware-volume",
@@ -1044,6 +1066,7 @@ async def _run_daemon_mode(
         force_preferred_format=args.force_audio_format,
         volume_controller=volume_controller,
         max_volume=args.max_volume,
+        keep_device_open=args.keep_device_open,
         hook_start=args.hook_start,
         hook_stop=args.hook_stop,
         manufacturer=args.manufacturer,
@@ -1225,6 +1248,18 @@ async def _run_client_mode(args: argparse.Namespace) -> int:
             raise CLIError(
                 "max_volume in the settings file must be a whole number from 1 to 100", 1
             )
+    if args.keep_device_open is None:
+        args.keep_device_open = (
+            0 if settings.keep_device_open is None else settings.keep_device_open
+        )
+        if args.keep_device_open != "always" and (
+            type(args.keep_device_open) is not int or args.keep_device_open < 0
+        ):
+            raise CLIError(
+                "keep_device_open in the settings file must be a whole number of seconds "
+                'from 0 up, or "always"',
+                1,
+            )
     if args.hook_set_volume is None:
         args.hook_set_volume = settings.hook_set_volume
     if not args.hook_set_volume and args.hardware_volume and not HW_VOLUME_AVAILABLE:
@@ -1322,6 +1357,7 @@ async def _run_client_mode(args: argparse.Namespace) -> int:
         force_preferred_format=args.force_audio_format,
         volume_controller=volume_controller,
         max_volume=args.max_volume,
+        keep_device_open=args.keep_device_open,
         hook_start=args.hook_start,
         hook_stop=args.hook_stop,
         manufacturer=args.manufacturer,

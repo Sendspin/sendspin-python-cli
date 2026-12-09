@@ -10,7 +10,7 @@ import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
     from aiosendspin.models.metadata import MetadataStatePayload
@@ -287,6 +287,7 @@ class AppArgs:
     force_preferred_format: bool = False
     volume_controller: VolumeController | None = None
     max_volume: int = 100
+    keep_device_open: int | Literal["always"] = 0
     hook_start: str | None = None
     hook_stop: str | None = None
     manufacturer: str | None = None
@@ -542,6 +543,7 @@ class SendspinApp:
                 on_volume_change=self._on_volume_change,
                 volume_controller=args.volume_controller,
                 max_volume=args.max_volume,
+                keep_device_open=args.keep_device_open,
             )
             await self._audio_handler.read_initial_volume()
 

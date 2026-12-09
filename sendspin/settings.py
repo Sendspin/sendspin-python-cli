@@ -131,6 +131,7 @@ class ClientSettings(BaseSettings):
     force_audio_format: bool = False
     use_hardware_volume: bool | None = None
     max_volume: int | None = None
+    keep_device_open: int | str | None = None
     unpaired_access: bool = True
     hook_set_volume: str | None = None
     hook_start: str | None = None
@@ -245,6 +246,7 @@ class ClientSettings(BaseSettings):
             self.force_audio_format = data.get("force_audio_format", False)
             self.use_hardware_volume = data.get("use_hardware_volume")
             self.max_volume = data.get("max_volume")
+            self.keep_device_open = data.get("keep_device_open")
             self.unpaired_access = data.get("unpaired_access", True)
             self.hook_set_volume = data.get("hook_set_volume")
             self.hook_start = data.get("hook_start")

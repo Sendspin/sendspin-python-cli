@@ -439,6 +439,63 @@ def test_stream_end_closes_stream_not_just_clears(monkeypatch) -> None:
     assert not worker.cleared, "_on_stream_end must not call clear() separately"
 
 
+def _attach_holding_handler(keep_device_open: int | str) -> tuple[AudioStreamHandler, _FakeWorker]:
+    _FakeWorker.instances.clear()
+    handler = AudioStreamHandler(
+        audio_device=SimpleNamespace(index=0, name="Fake Device"),
+        keep_device_open=keep_device_open,
+    )
+    handler.attach_client(_FakeClient())
+    return handler, _FakeWorker.instances[0]
+
+
+def test_stream_start_during_hold_keeps_device_open(monkeypatch) -> None:
+    monkeypatch.setattr(audio_connector, "_AudioSyncWorker", _FakeWorker)
+
+    async def exercise() -> None:
+        handler, worker = _attach_holding_handler(1)
+        handler._on_stream_end(None)
+        assert worker.cleared
+
+        handler._on_stream_start(
+            SimpleNamespace(payload=SimpleNamespace(player=SimpleNamespace(), visualizer=None))
+        )
+        await asyncio.sleep(1.1)
+
+        assert not worker.stream_closed
+
+    asyncio.run(exercise())
+
+
+def test_hold_closes_device_when_it_runs_out(monkeypatch) -> None:
+    monkeypatch.setattr(audio_connector, "_AudioSyncWorker", _FakeWorker)
+
+    async def exercise() -> None:
+        handler, worker = _attach_holding_handler(1)
+        handler._on_stream_end(None)
+        assert not worker.stream_closed
+
+        await asyncio.sleep(1.1)
+
+        assert worker.stream_closed
+
+    asyncio.run(exercise())
+
+
+def test_always_hold_never_closes_device(monkeypatch) -> None:
+    monkeypatch.setattr(audio_connector, "_AudioSyncWorker", _FakeWorker)
+
+    async def exercise() -> None:
+        handler, worker = _attach_holding_handler("always")
+        handler._on_stream_end(None)
+
+        assert worker.cleared
+        assert not worker.stream_closed
+        assert handler._device_close is None
+
+    asyncio.run(exercise())
+
+
 def test_external_volume_changes_apply_in_order_with_latest_last(tmp_path) -> None:
     class _SlowFirstController(_FakeHookController):
         def __init__(self, settings: ClientSettings) -> None:
@@ -576,7 +633,7 @@ def _pcm(sample_rate: int, codec: AudioCodec = AudioCodec.PCM) -> AudioFormat:
 
 
 def _run_worker(
-    monkeypatch, chunks: list[tuple[int, AudioFormat]], expected_events: int, setup=None
+    monkeypatch, chunks: list[tuple[int, AudioFormat] | None], expected_events: int, setup=None
 ) -> list[tuple[str, object]]:
     monkeypatch.setattr(audio_connector, "AudioPlayer", _FakePlayer)
     worker = audio_connector._AudioSyncWorker(
@@ -592,7 +649,13 @@ def _run_worker(
     player = _FakePlayer.instance
     if setup is not None:
         setup(player)
-    for timestamp, fmt in chunks:
+    for chunk in chunks:
+        if chunk is None:
+            while not worker._queue.empty() and time.monotonic() < deadline:
+                time.sleep(0.001)
+            worker.clear()
+            continue
+        timestamp, fmt = chunk
         worker.submit_chunk(timestamp, b"\x00" * 4, fmt)
     if not player.drain_allowed.is_set():
         # The queue empties once the drain has moved the last chunk to its pending list.
@@ -633,6 +696,17 @@ def test_second_format_change_during_drain_uses_its_own_format(monkeypatch) -> N
         ("format", _pcm(48_000)),
         ("submit", 3),
     ]
+
+
+def test_clear_during_drain_keeps_the_old_format(monkeypatch) -> None:
+    def hold_drain(player: _FakePlayer) -> None:
+        player.requires_start = False
+        player.drain_allowed.clear()
+
+    chunks = [(1, _pcm(44_100)), (2, _pcm(96_000)), None, (3, _pcm(44_100))]
+    events = _run_worker(monkeypatch, chunks, 3, setup=hold_drain)
+
+    assert events == [("format", _pcm(44_100)), ("submit", 1), ("submit", 3)]
 
 
 def test_codec_only_change_keeps_stream_open(monkeypatch) -> None:

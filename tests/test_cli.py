@@ -57,3 +57,16 @@ async def test_invalid_max_volume_setting_stops_startup(tmp_path: Path, max_volu
 
     with pytest.raises(cli.CLIError, match="max_volume"):
         await cli._run_client_mode(args)
+
+
+@pytest.mark.parametrize("keep_device_open", ["10", -1, True])
+async def test_invalid_keep_device_open_setting_stops_startup(
+    tmp_path: Path, keep_device_open: object
+) -> None:
+    (tmp_path / "settings-daemon.json").write_text(
+        json.dumps({"keep_device_open": keep_device_open})
+    )
+    args = cli.parse_args(["daemon", "--settings-dir", str(tmp_path)])
+
+    with pytest.raises(cli.CLIError, match="keep_device_open"):
+        await cli._run_client_mode(args)
