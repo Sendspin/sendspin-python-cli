@@ -71,6 +71,28 @@ def test_resolve_audio_device_refuses_listed_alsa_name_portaudio_cannot_open(
         resolve_audio_device("default:CARD=S4")
 
 
+def test_resolve_audio_device_names_every_match_of_an_ambiguous_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A name matching several PortAudio devices fails with the matches, not "not found"."""
+    monkeypatch.setattr(_mod.sys, "platform", "linux")
+    ambiguous = ValueError(
+        "Multiple output devices found for 'hw:0,3':\n"
+        "[1] sof-hda-dsp: HDMI 1 (hw:0,3), ALSA\n"
+        "[4] sof-hda-dsp: - (hw:0,31), ALSA"
+    )
+    with (
+        patch.object(_mod, "query_devices", return_value=[]),
+        patch.object(sounddevice, "check_output_settings", side_effect=ambiguous),
+        patch.object(_mod, "list_alsa_devices", return_value=[]),
+        pytest.raises(ValueError, match="matches several devices") as excinfo,
+    ):
+        resolve_audio_device("hw:0,3")
+
+    assert "[1] sof-hda-dsp: HDMI 1 (hw:0,3), ALSA" in str(excinfo.value)
+    assert "[4] sof-hda-dsp: - (hw:0,31), ALSA" in str(excinfo.value)
+
+
 def test_list_openable_alsa_devices_drops_names_portaudio_cannot_open() -> None:
     """The ALSA section of the device list only offers names --audio-device accepts."""
 

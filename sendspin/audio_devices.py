@@ -310,11 +310,14 @@ def list_alsa_devices() -> list[tuple[str, str]]:
 
 def list_openable_alsa_devices() -> list[tuple[str, str]]:
     """List the ``aplay -L`` devices that PortAudio can open by name."""
-    return [
-        (name, description)
-        for name, description in list_alsa_devices()
-        if _try_alsa_device(name) is not None
-    ]
+    openable: list[tuple[str, str]] = []
+    for name, description in list_alsa_devices():
+        try:
+            if _try_alsa_device(name) is not None:
+                openable.append((name, description))
+        except ValueError:
+            continue
+    return openable
 
 
 def resolve_input_device(device_arg: str | None) -> InputDevice:
@@ -343,7 +346,7 @@ def resolve_audio_device(device_arg: str | None) -> AudioDevice:
         The resolved AudioDevice.
 
     Raises:
-        ValueError: If the device cannot be found.
+        ValueError: If the device cannot be found or the name is ambiguous.
     """
     devices = query_devices()
 
@@ -385,12 +388,23 @@ def _try_alsa_device(name: str) -> AudioDevice | None:
 
     Returns:
         An AudioDevice if the ALSA device could be opened, None otherwise.
+
+    Raises:
+        ValueError: If the name matches several PortAudio devices.
     """
     try:
         sounddevice.check_output_settings(device=name)
-    except (sounddevice.PortAudioError, ValueError):
-        # sounddevice raises ValueError for names that match no PortAudio device.
+    except sounddevice.PortAudioError:
         return None
+    except ValueError as e:
+        # sounddevice raises ValueError for names that match no PortAudio device or several.
+        if not str(e).startswith("Multiple"):
+            return None
+        matches = str(e).partition("\n")[2]
+        raise ValueError(
+            f"Audio device '{name}' matches several devices:\n{matches}\n"
+            "Use the number in brackets instead."
+        ) from None
 
     # Try to query device info from PortAudio
     try:
