@@ -52,6 +52,34 @@ def test_drop_correction_discards_one_frame_without_repeating_previous() -> None
     assert bytes(out) == b"\x01\x00\x03\x00"
 
 
+def test_underflow_skips_to_the_audio_the_dac_plays_now() -> None:
+    player = AudioPlayer(lambda ts: ts, lambda ts: ts, now_us=lambda: 10_000_000)
+    player._format = SimpleNamespace(  # noqa: SLF001
+        sample_rate=1_000,
+        channels=1,
+        bit_depth=16,
+        frame_size=2,
+    )
+    player._playback_state = PlaybackState.PLAYING  # noqa: SLF001
+    player._server_ts_cursor_us = 9_000_000  # noqa: SLF001
+    player._queue.put(  # noqa: SLF001
+        _QueuedChunk(
+            server_timestamp_us=9_000_000,
+            audio_data=b"".join(i.to_bytes(2, "little") for i in range(2_000)),
+        )
+    )
+
+    out = bytearray(4)
+    player._audio_callback(  # noqa: SLF001
+        memoryview(out),
+        frames=2,
+        time=SimpleNamespace(outputBufferDacTime=10.0),
+        status=SimpleNamespace(input_underflow=False, output_underflow=True),
+    )
+
+    assert bytes(out) == (1_000).to_bytes(2, "little") + (1_001).to_bytes(2, "little")
+
+
 def test_sync_correction_waits_for_startup_grace_period() -> None:
     now_us = 1_000_000
 

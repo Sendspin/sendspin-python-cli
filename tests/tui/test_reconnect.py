@@ -39,8 +39,10 @@ class _FailingClient:
 
     def __init__(self, errors: list[Exception]) -> None:
         self._errors = errors
+        self.urls: list[str] = []
 
-    async def connect(self, _url: str) -> None:
+    async def connect(self, url: str) -> None:
+        self.urls.append(url)
         if not self._errors:
             raise asyncio.CancelledError
         raise self._errors.pop(0)
@@ -74,6 +76,10 @@ class _SlowCleanupAudioHandler:
 class _FakeUI:
     def __init__(self) -> None:
         self.on_disconnected: Callable[[str], None] = lambda _message: None
+        self.on_event: Callable[[str], None] = lambda _message: None
+
+    def add_event(self, message: str) -> None:
+        self.on_event(message)
 
     def set_disconnected(self, message: str) -> None:
         self.on_disconnected(message)
@@ -204,6 +210,38 @@ def test_server_switch_during_backoff_connects_without_waiting(
     asyncio.run(run())
 
     assert client.urls == ["ws://server-a/sendspin", "ws://server-b/sendspin"]
+
+
+def test_server_switch_during_error_backoff_connects_without_waiting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, _client, ui = _make_app(tmp_path, monkeypatch, [])
+    client = _FailingClient([OSError()])
+    app._client = client
+    manager = app._connection_manager
+    manager._error_backoff = 300.0
+    server_b = DiscoveredServer.from_url("B", "ws://server-b/sendspin")
+
+    async def silent_mdns() -> DiscoveredServer:
+        await asyncio.Event().wait()
+        raise AssertionError
+
+    app._discovery.wait_for_server = silent_mdns
+
+    def select_server_b(message: str) -> None:
+        if message.startswith("Connection error"):
+            asyncio.get_running_loop().call_soon(manager.set_pending_server, server_b)
+
+    ui.on_event = select_server_b
+
+    async def run() -> None:
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(app._connection_loop(), 5.0)
+
+    asyncio.run(run())
+
+    assert client.urls == ["ws://server-a/sendspin", "ws://server-b/sendspin"]
+    assert manager.get_error_backoff() == 1.0
 
 
 def test_disconnect_clears_supported_commands(
