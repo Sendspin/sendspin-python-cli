@@ -6,7 +6,13 @@ from types import SimpleNamespace
 
 import pytest
 from aiosendspin.models.player import SupportedAudioFormat
-from aiosendspin.models.types import AudioCodec, PlayerCommand
+from aiosendspin.models.types import (
+    ArtworkSource,
+    AudioCodec,
+    PictureFormat,
+    PlayerCommand,
+    Roles,
+)
 from aiosendspin.noise import Identity, InMemoryClientPairingStore
 
 from sendspin.daemon.daemon import DaemonArgs, SendspinDaemon
@@ -151,3 +157,30 @@ def test_create_client_advertises_preferred_format(
     daemon._create_client()
 
     assert created["player_support"].supported_formats == expected
+
+
+@pytest.mark.parametrize("use_mpris", [True, False])
+def test_create_client_requests_album_art_for_mpris(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, use_mpris: bool
+) -> None:
+    daemon = _make_daemon(tmp_path, settings_volume=25, settings_muted=False)
+    daemon._args.use_mpris = use_mpris
+    daemon._audio_handler = _FakeAudioHandler(volume=25, muted=False)
+    monkeypatch.setattr("sendspin.daemon.daemon.MPRIS_AVAILABLE", True)
+    monkeypatch.setattr(
+        "sendspin.daemon.daemon.detect_supported_audio_formats", lambda _device: [_PCM_48K]
+    )
+    created: dict[str, object] = {}
+    monkeypatch.setattr(
+        "sendspin.daemon.daemon.SendspinClient", lambda **kwargs: created.update(kwargs)
+    )
+
+    daemon._create_client()
+
+    assert (Roles.ARTWORK in created["roles"]) is use_mpris
+    if use_mpris:
+        channel = created["artwork_state"].channels[0]
+        assert channel.source is ArtworkSource.ALBUM
+        assert channel.format is PictureFormat.JPEG
+    else:
+        assert created["artwork_state"] is None
