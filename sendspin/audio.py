@@ -53,6 +53,9 @@ class AudioTimeInfo(Protocol):
     needed for precise playback synchronization.
     """
 
+    currentTime: float  # noqa: N815
+    """DAC time when the callback was invoked (in seconds)."""
+
     outputBufferDacTime: float  # noqa: N815
     """DAC time when the output buffer will be played (in seconds)."""
 
@@ -583,17 +586,23 @@ class AudioPlayer:
     def _update_playback_position_from_dac(self, time: AudioTimeInfo) -> None:
         """Capture DAC and loop time simultaneously, update playback position."""
         try:
+            # Calibrate with the callback's own DAC time: outputBufferDacTime lies ahead of
+            # it by the queued output latency, which changes as the device buffer fills.
+            callback_dac_time_us = int(time.currentTime * 1_000_000)
             dac_time_us = int(time.outputBufferDacTime * 1_000_000)
             loop_time_us = self._now_us()
 
             # Store complete calibration pair atomically
-            self._dac_loop_calibrations.append((dac_time_us, loop_time_us))
+            self._dac_loop_calibrations.append((callback_dac_time_us, loop_time_us))
             self._last_dac_calibration_time_us = loop_time_us
 
             # Update playback position in server time using latest calibration
             try:
                 # Estimate the loop time that corresponds to the captured DAC time
-                loop_at_dac_us = self._estimate_loop_time_for_dac_time(dac_time_us)
+                # (some host APIs leave the DAC time at 0; use the callback time then)
+                loop_at_dac_us = (
+                    self._estimate_loop_time_for_dac_time(dac_time_us) if dac_time_us else 0
+                )
                 if loop_at_dac_us == 0:
                     loop_at_dac_us = loop_time_us
                 estimated_position = self._compute_server_time(loop_at_dac_us)

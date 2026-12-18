@@ -3,6 +3,7 @@ from __future__ import annotations
 import time
 from types import SimpleNamespace
 
+import pytest
 from aiosendspin.client import AudioFormat, PCMFormat
 from aiosendspin.models.types import AudioCodec
 
@@ -73,11 +74,97 @@ def test_underflow_skips_to_the_audio_the_dac_plays_now() -> None:
     player._audio_callback(  # noqa: SLF001
         memoryview(out),
         frames=2,
-        time=SimpleNamespace(outputBufferDacTime=10.0),
+        time=SimpleNamespace(currentTime=10.0, outputBufferDacTime=10.0),
         status=SimpleNamespace(input_underflow=False, output_underflow=True),
     )
 
     assert bytes(out) == (1_000).to_bytes(2, "little") + (1_001).to_bytes(2, "little")
+
+
+_SERVER_AHEAD_US = 700_000
+_DAC_AHEAD_US = 80_000_000
+_DEVICE_LEADS = pytest.mark.parametrize(
+    "lead_us",
+    # How far the buffer being filled plays after the callback: little on a fresh
+    # stream, about the output latency once the device runs (after a stream/clear).
+    [5_000, 85_000],
+    ids=["fresh-device", "running-device"],
+)
+
+
+def _time_info(loop_us: int, lead_us: int) -> SimpleNamespace:
+    """Callback timing at a loop time, on a DAC clock with its own epoch."""
+    dac_now_us = loop_us + _DAC_AHEAD_US
+    return SimpleNamespace(
+        currentTime=dac_now_us / 1_000_000,
+        outputBufferDacTime=(dac_now_us + lead_us) / 1_000_000,
+    )
+
+
+@_DEVICE_LEADS
+def test_playback_position_is_the_audio_the_dac_plays(lead_us: int) -> None:
+    player = AudioPlayer(
+        lambda ts: ts - _SERVER_AHEAD_US,
+        lambda ts: ts + _SERVER_AHEAD_US,
+        now_us=lambda: 20_000_000,
+    )
+
+    player._update_playback_position_from_dac(_time_info(20_000_000, lead_us))  # noqa: SLF001
+
+    position_us = player._last_known_playback_position_us  # noqa: SLF001
+    assert position_us == pytest.approx(20_000_000 + lead_us + _SERVER_AHEAD_US, abs=1)
+
+
+@_DEVICE_LEADS
+def test_playback_starts_when_the_first_sample_is_due(lead_us: int) -> None:
+    now_us = 20_000_000
+    player = AudioPlayer(
+        lambda ts: ts - _SERVER_AHEAD_US,
+        lambda ts: ts + _SERVER_AHEAD_US,
+        now_us=lambda: now_us,
+    )
+    player._format = SimpleNamespace(  # noqa: SLF001
+        sample_rate=1_000,
+        channels=1,
+        bit_depth=16,
+        frame_size=2,
+    )
+    first_timestamp_us = 20_800_000
+    # Frame n holds the value n + 1, so audio can be told apart from silence.
+    player.submit(first_timestamp_us, b"".join(n.to_bytes(2, "little") for n in range(1, 1_001)))
+
+    for _ in range(10):
+        out = bytearray(100)
+        player._audio_callback(  # noqa: SLF001
+            memoryview(out),
+            frames=50,
+            time=_time_info(now_us, lead_us),
+            status=_NoCallbackStatus(),
+        )
+        values = [int.from_bytes(out[i : i + 2], "little") for i in range(0, len(out), 2)]
+        offset = next((i for i, value in enumerate(values) if value), None)
+        if offset is not None:
+            break
+        now_us += 50_000
+    assert offset is not None
+
+    played_at_us = now_us + lead_us + offset * 1_000
+    due_at_us = first_timestamp_us + (values[offset] - 1) * 1_000 - _SERVER_AHEAD_US
+    assert played_at_us == pytest.approx(due_at_us, abs=1_000)
+
+
+def test_playback_position_uses_the_callback_time_without_a_dac_time() -> None:
+    player = AudioPlayer(
+        lambda ts: ts - _SERVER_AHEAD_US,
+        lambda ts: ts + _SERVER_AHEAD_US,
+        now_us=lambda: 20_000_000,
+    )
+
+    player._update_playback_position_from_dac(  # noqa: SLF001
+        SimpleNamespace(currentTime=100.0, outputBufferDacTime=0.0)
+    )
+
+    assert player._last_known_playback_position_us == 20_000_000 + _SERVER_AHEAD_US  # noqa: SLF001
 
 
 def test_sync_correction_waits_for_startup_grace_period() -> None:
