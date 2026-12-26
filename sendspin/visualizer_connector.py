@@ -113,11 +113,20 @@ class VisualizerHandler:
         self.reset()
 
     def _on_stream_clear(self, message: StreamClearMessage) -> None:
-        """Handle stream clear for visualizer role."""
+        """Handle stream clear for visualizer role.
+
+        A clear with a timestamp only drops the frames from that server time on.
+        """
         roles = message.payload.roles
         if roles is not None and "visualizer" not in roles:
             return
-        self.reset()
+        from_timestamp_us = message.payload.from_timestamp
+        if from_timestamp_us is None:
+            self.reset()
+            return
+        self._pending = deque(
+            pending for pending in self._pending if pending[1].timestamp_us < from_timestamp_us
+        )
 
     def _schedule_next(self) -> None:
         """Schedule emission of the next due visualizer frame."""
@@ -255,14 +264,23 @@ class BeatHandler:
             self._on_schedule([])
 
     def _on_stream_clear(self, message: StreamClearMessage) -> None:
-        """Handle stream clear for visualizer role."""
+        """Handle stream clear for visualizer role.
+
+        A clear with a timestamp only drops the beats from that server time on.
+        """
         roles = message.payload.roles
         if roles is not None and "visualizer" not in roles:
             return
-        self._cancel_timer()
-        self._pending.clear()
+        from_timestamp_us = message.payload.from_timestamp
+        if from_timestamp_us is None:
+            self._cancel_timer()
+            self._pending.clear()
+        else:
+            self._pending = deque(
+                beat for beat in self._pending if beat.timestamp_us < from_timestamp_us
+            )
         if self._on_schedule is not None:
-            self._on_schedule([])
+            self._on_schedule(list(self._pending))
 
     def _cancel_timer(self) -> None:
         if self._timer is not None:
@@ -375,11 +393,20 @@ class PeakHandler:
         self.reset()
 
     def _on_stream_clear(self, message: StreamClearMessage) -> None:
-        """Handle stream clear for visualizer role."""
+        """Handle stream clear for visualizer role.
+
+        A clear with a timestamp only drops the peaks from that server time on.
+        """
         roles = message.payload.roles
         if roles is not None and "visualizer" not in roles:
             return
-        self.reset()
+        from_timestamp_us = message.payload.from_timestamp
+        if from_timestamp_us is None:
+            self.reset()
+            return
+        self._pending = deque(peak for peak in self._pending if peak[0] < from_timestamp_us)
+        if self._on_schedule is not None:
+            self._on_schedule(list(self._pending))
 
     def _cancel_timer(self) -> None:
         if self._timer is not None:

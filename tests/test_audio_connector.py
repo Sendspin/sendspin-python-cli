@@ -31,6 +31,7 @@ class _FakeWorker:
         self.muted = muted
         self.running = False
         self.cleared = False
+        self.cleared_from: int | None = None
         self.stream_closed = False
         self.submitted: list[tuple[int, bytes | bytearray, object]] = []
         _FakeWorker.instances.append(self)
@@ -56,8 +57,9 @@ class _FakeWorker:
     ) -> None:
         self.submitted.append((server_timestamp_us, audio_data, fmt))
 
-    def clear(self) -> None:
+    def clear(self, from_timestamp_us: int | None = None) -> None:
         self.cleared = True
+        self.cleared_from = from_timestamp_us
 
     def close_stream(self) -> None:
         self.stream_closed = True
@@ -226,6 +228,21 @@ def test_stream_clear_only_clears_audio_when_it_names_the_player(monkeypatch) ->
     assert _FakeWorker.instances[0].cleared is False
     on_clear(StreamClearMessage(StreamClearPayload(roles=["player"])))
     assert _FakeWorker.instances[0].cleared is True
+
+
+def test_stream_clear_passes_its_timestamp_to_the_audio_worker(monkeypatch) -> None:
+    monkeypatch.setattr(audio_connector, "_AudioSyncWorker", _FakeWorker)
+    _FakeWorker.instances.clear()
+
+    handler = AudioStreamHandler(audio_device=SimpleNamespace(index=0, name="Fake Device"))
+    client = _FakeClient()
+    handler.attach_client(client)
+    on_clear = client.stream_clear_listeners[0]
+
+    on_clear(StreamClearMessage(StreamClearPayload(roles=["visualizer"], from_timestamp=5_000)))
+    assert _FakeWorker.instances[0].cleared is False
+    on_clear(StreamClearMessage(StreamClearPayload(from_timestamp=5_000)))
+    assert _FakeWorker.instances[0].cleared_from == 5_000
 
 
 def test_attach_client_replaces_previous_client_listeners(monkeypatch) -> None:
@@ -640,6 +657,9 @@ class _FakePlayer:
     def clear(self) -> None:
         self.queued = 0
 
+    def clear_from(self, server_timestamp_us: int) -> None:
+        self.events.append(("clear_from", server_timestamp_us))
+
     def stop(self) -> None:
         return
 
@@ -649,8 +669,12 @@ def _pcm(sample_rate: int, codec: AudioCodec = AudioCodec.PCM) -> AudioFormat:
 
 
 def _run_worker(
-    monkeypatch, chunks: list[tuple[int, AudioFormat] | None], expected_events: int, setup=None
+    monkeypatch,
+    chunks: list[tuple[int, AudioFormat] | int | None],
+    expected_events: int,
+    setup=None,
 ) -> list[tuple[str, object]]:
+    """Run chunks through the worker, clearing all audio at a None and from a bare timestamp on."""
     monkeypatch.setattr(audio_connector, "AudioPlayer", _FakePlayer)
     worker = audio_connector._AudioSyncWorker(
         audio_device=SimpleNamespace(device_id=None),
@@ -666,10 +690,13 @@ def _run_worker(
     if setup is not None:
         setup(player)
     for chunk in chunks:
-        if chunk is None:
+        if chunk is None or isinstance(chunk, int):
             while not worker._queue.empty() and time.monotonic() < deadline:
                 time.sleep(0.001)
-            worker.clear()
+            if chunk is None:
+                worker.clear()
+            else:
+                worker.clear(chunk)
             continue
         timestamp, fmt = chunk
         worker.submit_chunk(timestamp, b"\x00" * 4, fmt)
@@ -723,6 +750,53 @@ def test_clear_during_drain_keeps_the_old_format(monkeypatch) -> None:
     events = _run_worker(monkeypatch, chunks, 3, setup=hold_drain)
 
     assert events == [("format", _pcm(44_100)), ("submit", 1), ("submit", 3)]
+
+
+def test_timestamped_clear_cuts_the_audio_of_the_player(monkeypatch) -> None:
+    chunks = [(1, _pcm(44_100)), (2, _pcm(44_100)), 2, (2, _pcm(44_100))]
+    events = _run_worker(monkeypatch, chunks, 5)
+
+    assert events == [
+        ("format", _pcm(44_100)),
+        ("submit", 1),
+        ("submit", 2),
+        ("clear_from", 2),
+        ("submit", 2),
+    ]
+
+
+def test_timestamped_clear_during_drain_keeps_the_chunks_before_it(monkeypatch) -> None:
+    def hold_drain(player: _FakePlayer) -> None:
+        player.requires_start = False
+        player.drain_allowed.clear()
+
+    chunks = [(1, _pcm(44_100)), (2, _pcm(96_000)), (3, _pcm(96_000)), 3, (4, _pcm(96_000))]
+    events = _run_worker(monkeypatch, chunks, 6, setup=hold_drain)
+
+    assert events == [
+        ("format", _pcm(44_100)),
+        ("submit", 1),
+        ("clear_from", 3),
+        ("format", _pcm(96_000)),
+        ("submit", 2),
+        ("submit", 4),
+    ]
+
+
+def test_timestamped_clear_during_drain_drops_a_cleared_format_change(monkeypatch) -> None:
+    def hold_drain(player: _FakePlayer) -> None:
+        player.requires_start = False
+        player.drain_allowed.clear()
+
+    chunks = [(1, _pcm(44_100)), (2, _pcm(96_000)), 2, (2, _pcm(44_100))]
+    events = _run_worker(monkeypatch, chunks, 4, setup=hold_drain)
+
+    assert events == [
+        ("format", _pcm(44_100)),
+        ("submit", 1),
+        ("clear_from", 2),
+        ("submit", 2),
+    ]
 
 
 def test_codec_only_change_keeps_stream_open(monkeypatch) -> None:

@@ -141,7 +141,8 @@ Time-synchronized audio playback engine. Responsibilities:
 - **Audio output**: Uses `sounddevice` (PortAudio) for low-latency playback
 - **Time synchronization**: DAC-to-loop time calibration for precise playback timing
 - **Channel order**: Puts the channels of each chunk in the order the device takes them before queueing it
-- **Buffer management**: Queue-based buffering with gap/overlap handling
+- **Buffer management**: Queue-based buffering with gap/overlap handling: a gap is filled with silence and an overlap is trimmed. A gap that comes after the output ran out of audio schedules a fresh start instead, as part of it has passed as silence already
+- **Stream clear**: `clear()` drops all queued audio and schedules a fresh start. `clear_from()` handles a `stream/clear` with `from_timestamp`: it drops only the queued chunks from that server time on, so the audio before it plays on in sync and the server's replacement continues it
 - **Sync correction**: Sample drop/insert for drift correction (Kalman-filtered)
 - **Playback state machine**: INITIALIZING → WAITING_FOR_START → PLAYING → REANCHORING
 - **Volume control**: Software volume with power curve for natural control

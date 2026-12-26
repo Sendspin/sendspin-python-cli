@@ -41,6 +41,9 @@ class _ChunkWorkItem:
 class _ClearWorkItem:
     """Queue-clear work for the synchronous audio worker."""
 
+    from_timestamp_us: int | None = None
+    """Server timestamp to clear from, or None to clear all queued audio."""
+
 
 @dataclass(slots=True)
 class _SetVolumeWorkItem:
@@ -116,9 +119,9 @@ class _AudioSyncWorker:
         """Submit one incoming audio chunk for processing."""
         self._enqueue(_ChunkWorkItem(server_timestamp_us, audio_data, fmt))
 
-    def clear(self) -> None:
-        """Clear queued audio on worker."""
-        self._enqueue(_ClearWorkItem())
+    def clear(self, from_timestamp_us: int | None = None) -> None:
+        """Clear queued audio on worker, all of it or only from a server timestamp on."""
+        self._enqueue(_ClearWorkItem(from_timestamp_us))
 
     def close_stream(self) -> None:
         """Clear queued audio and close the stream to release the audio device."""
@@ -206,7 +209,7 @@ class _AudioSyncWorker:
                 break
 
             if item_type is _ClearWorkItem:
-                player.clear()
+                self._clear(player, cast(_ClearWorkItem, item), pending_chunks)
                 continue
 
             if item_type is _CloseStreamWorkItem:
@@ -248,9 +251,12 @@ class _AudioSyncWorker:
                         if drain_type is _CloseStreamWorkItem:
                             player.close_stream()
                             current_format = None
+                            pending_chunks.clear()
                         else:
-                            player.clear()
-                        pending_chunks.clear()
+                            self._clear(player, cast(_ClearWorkItem, drain_item), pending_chunks)
+                        if pending_chunks:
+                            # A clear from a timestamp kept the chunk that changes the format.
+                            continue
                         drained = True
                         interrupted = True
                         break
@@ -300,6 +306,22 @@ class _AudioSyncWorker:
             player.submit(chunk_item.server_timestamp_us, payload)
 
         player.stop()
+
+    @staticmethod
+    def _clear(
+        player: AudioPlayer,
+        item: _ClearWorkItem,
+        pending_chunks: collections.deque[_ChunkWorkItem],
+    ) -> None:
+        """Clear the audio queued in the player and the chunks held back by a format switch."""
+        from_timestamp_us = item.from_timestamp_us
+        if from_timestamp_us is None:
+            player.clear()
+            pending_chunks.clear()
+            return
+        player.clear_from(from_timestamp_us)
+        while pending_chunks and pending_chunks[-1].server_timestamp_us >= from_timestamp_us:
+            pending_chunks.pop()
 
 
 class AudioStreamHandler:
@@ -512,11 +534,11 @@ class AudioStreamHandler:
         if not self._audio_worker.is_running():
             raise RuntimeError("Audio worker failed to start")
 
-    def _clear_audio_worker(self) -> None:
-        """Clear worker queue when worker is available."""
+    def _clear_audio_worker(self, from_timestamp_us: int | None = None) -> None:
+        """Clear worker queue when worker is available, optionally only from a timestamp on."""
         worker = self._audio_worker
         if worker is not None and worker.is_running():
-            worker.clear()
+            worker.clear(from_timestamp_us)
 
     def _on_audio_chunk(
         self,
@@ -592,10 +614,13 @@ class AudioStreamHandler:
             self._device_close = None
 
     def _on_stream_clear(self, message: StreamClearMessage) -> None:
-        """Handle stream clear by clearing audio queue (e.g., for seek operations)."""
+        """Handle stream clear by clearing audio queue (e.g., for seek operations).
+
+        A clear with a timestamp only drops the audio from that server time on.
+        """
         roles = message.payload.roles
         if roles is None or "player" in roles:
-            self._clear_audio_worker()
+            self._clear_audio_worker(message.payload.from_timestamp)
 
     def clear_queue(self) -> None:
         """Clear the audio queue to prevent desync."""
