@@ -11,6 +11,8 @@ import sounddevice
 from aiosendspin.models.player import SupportedAudioFormat
 from aiosendspin.models.types import AudioCodec
 
+from sendspin.coreaudio import output_channel_labels
+
 logger = logging.getLogger(__name__)
 
 SOUNDDEVICE_DTYPE_MAP: dict[int, str] = {
@@ -24,6 +26,13 @@ SOUNDDEVICE_DTYPE_MAP: dict[int, str] = {
 _ALSA_CHANNEL_ORDERS: dict[int, tuple[int, ...]] = {
     6: (0, 1, 4, 5, 2, 3),
     8: (0, 1, 4, 5, 2, 3, 6, 7),
+}
+
+# The Core Audio label of each channel of a Sendspin stream: left, right, center, LFE, then for
+# 5.1 the surround pair, and for 7.1 the rear surround pair and the (side) surround pair.
+_CORE_AUDIO_STREAM_LABELS: dict[int, tuple[int, ...]] = {
+    6: (1, 2, 3, 4, 5, 6),
+    8: (1, 2, 3, 4, 33, 34, 5, 6),
 }
 
 
@@ -304,10 +313,26 @@ def output_channel_order(device: AudioDevice, channels: int) -> tuple[int, ...] 
         For each device channel, the index of the stream channel it plays, or None when
         the device takes the channels in stream order.
     """
-    order = _ALSA_CHANNEL_ORDERS.get(channels)
-    if order is None or _host_api_name(device) != "ALSA":
+    if channels <= 2:
         return None
-    return order
+    host_api = _host_api_name(device)
+    if host_api == "ALSA":
+        return _ALSA_CHANNEL_ORDERS.get(channels)
+    if host_api == "Core Audio":
+        return _core_audio_channel_order(device, channels)
+    return None
+
+
+def _core_audio_channel_order(device: AudioDevice, channels: int) -> tuple[int, ...] | None:
+    """Return the channel order of a Core Audio device, or None for stream order."""
+    stream_labels = _CORE_AUDIO_STREAM_LABELS.get(channels)
+    if stream_labels is None:
+        return None
+    # The stream opens only the first channels of a device that has more.
+    device_labels = (output_channel_labels(device.name) or ())[:channels]
+    if device_labels == stream_labels or sorted(device_labels) != sorted(stream_labels):
+        return None
+    return tuple(stream_labels.index(label) for label in device_labels)
 
 
 def list_alsa_devices() -> list[tuple[str, str]]:

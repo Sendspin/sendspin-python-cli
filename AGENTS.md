@@ -131,10 +131,13 @@ Runs a Sendspin server that plays one audio file or URL in a loop to every clien
 ### `sendspin/audio_devices.py`
 Audio device resolution, format detection and ALSA device listing. Responsibilities:
 - **Format detection**: Lists the formats the output device takes, all stereo and mono formats before the 5.1 and 7.1 formats, so a server that takes the first format never sends 5.1 or 7.1. PortAudio's own PulseAudio devices get no 5.1 or 7.1, as libpulse's default channel map has none
-- **Channel order**: `output_channel_order()` gives the order in which an ALSA device takes the channels of a 5.1 or 7.1 stream, which differs from the FLAC order Sendspin uses
+- **Channel order**: `output_channel_order()` gives the order in which an ALSA or Core Audio device takes the channels of a 5.1 or 7.1 stream, when that differs from the FLAC order Sendspin uses
 - **Device resolution**: Resolves `--audio-device` argument by index, name prefix, or raw ALSA device name (via `resolve_audio_device()`)
 - **ALSA device listing**: Enumerates ALSA PCM devices via `aplay -L` for display in `sendspin audio-devices list`
 - **ALSA device fallback**: Opens ALSA plugin devices (dmix, plug) not enumerated by PortAudio, using safe defaults if PortAudio can't query device info
+
+### `sendspin/coreaudio.py`
+Reads the channel labels of a macOS output device from the CoreAudio framework with `ctypes`. It imports on every platform and returns None where the framework is missing.
 
 ### `sendspin/audio.py`
 Time-synchronized audio playback engine. Responsibilities:

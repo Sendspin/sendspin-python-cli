@@ -343,7 +343,9 @@ These devices take another order, so the center, LFE and rear channels play on t
 
 Some PortAudio builds also list PulseAudio's outputs as devices of their own, such as `Default Sink` and names that start with `alsa_output.`. The player offers only mono and stereo on those. For 5.1 and 7.1, use the ALSA device: `--audio-device pulse` or `--audio-device pipewire`.
 
-On macOS and Windows, the channels go to the device in the order the server sends them: front left, front right, center, LFE, then the surround channels.
+On macOS, the player puts the channels in the order of the speaker layout macOS reports for the device, such as LFE before center on an HDMI output. When macOS reports no layout that fits the audio, the channels go to the device in the order the server sends them: front left, front right, center, LFE, then the surround channels.
+
+On Windows, the channels always go to the device in the order the server sends them.
 
 ### System Volume Control
 
