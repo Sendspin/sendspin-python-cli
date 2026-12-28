@@ -236,14 +236,46 @@ def test_detect_supported_audio_formats_offers_the_channels_the_device_takes(
         ("ALSA", 2, None),
         ("ALSA", 6, (0, 1, 4, 5, 2, 3)),
         ("ALSA", 8, (0, 1, 4, 5, 2, 3, 6, 7)),
-        ("Core Audio", 6, None),
         ("Windows WASAPI", 8, None),
     ],
 )
 def test_output_channel_order(host_api: str, channels: int, order: tuple[int, ...] | None) -> None:
-    """Only ALSA devices take 5.1 and 7.1 in another order than the stream has."""
+    """ALSA devices take 5.1 and 7.1 in another order than the stream has."""
     with _host_api(host_api):
         assert output_channel_order(_alsa_only_device(), channels) == order
+
+
+_HDMI_LABELS = (1, 2, 4, 3, 5, 6, 33, 34)
+_UNKNOWN_LABEL = 0xFFFFFFFF
+
+
+@pytest.mark.parametrize(
+    ("labels", "channels", "order"),
+    [
+        pytest.param(_HDMI_LABELS, 6, (0, 1, 3, 2, 4, 5), id="hdmi-5.1"),
+        pytest.param(_HDMI_LABELS, 8, (0, 1, 3, 2, 6, 7, 4, 5), id="hdmi-7.1"),
+        pytest.param(_HDMI_LABELS, 2, None, id="stereo"),
+        pytest.param((1, 2, 3, 4, 5, 6), 6, None, id="stream-order-5.1"),
+        pytest.param((1, 2, 3, 4, 33, 34, 5, 6), 8, None, id="stream-order-7.1"),
+        pytest.param((_UNKNOWN_LABEL,) * 8, 6, None, id="unknown-labels"),
+        pytest.param((1, 2, 4, 3, 33, 34, 5, 6), 6, None, id="surrounds-out-of-reach"),
+        pytest.param((1, 2, 4, 3, 5, 6), 8, None, id="too-few-channels"),
+        pytest.param(None, 6, None, id="no-layout"),
+    ],
+)
+def test_output_channel_order_follows_the_core_audio_labels(
+    monkeypatch: pytest.MonkeyPatch,
+    labels: tuple[int, ...] | None,
+    channels: int,
+    order: tuple[int, ...] | None,
+) -> None:
+    """Each stream channel plays on the device channel with its label, if all have one."""
+    device = AudioDevice(
+        index=1, name="Receiver", output_channels=8, sample_rate=48000.0, is_default=False
+    )
+    monkeypatch.setattr(_mod, "output_channel_labels", {"Receiver": labels}.__getitem__)
+    with _host_api("Core Audio"):
+        assert output_channel_order(device, channels) == order
 
 
 @pytest.mark.parametrize(
