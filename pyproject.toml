@@ -41,7 +41,7 @@ sendspin = "sendspin.cli:main"
 
 [project.optional-dependencies]
 cast = ["pychromecast>=14.0.0"]
-mpris = ["aiosendspin-mpris~=3.0"]
+mpris = ["aiosendspin-mpris~=3.1"]
 test = [
   "codespell==2.4.1",
   "mypy==1.18.2",

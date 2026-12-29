@@ -11,7 +11,7 @@ from types import ModuleType, SimpleNamespace
 import pytest
 from aiosendspin.client import SendspinClient
 from aiosendspin.models.player import SupportedAudioFormat
-from aiosendspin.models.types import AudioCodec, Roles
+from aiosendspin.models.types import ArtworkSource, AudioCodec, PictureFormat, Roles
 from aiosendspin.noise import Identity, InMemoryClientPairingStore
 
 from sendspin.daemon.daemon import DaemonArgs, SendspinDaemon
@@ -140,7 +140,7 @@ async def test_player_leaves_mpris_off_when_disabled_or_unsupported(
     assert connect(tmp_path, use_mpris=use_mpris)._mpris is None
 
 
-async def test_daemon_only_controls_the_group_for_mpris(
+async def test_daemon_only_takes_extra_roles_for_mpris(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     _install_mpris(monkeypatch, available=True)
@@ -148,7 +148,33 @@ async def test_daemon_only_controls_the_group_for_mpris(
         Roles.PLAYER,
         Roles.METADATA,
         Roles.CONTROLLER,
+        Roles.ARTWORK,
     ]
 
     _uninstall_mpris(monkeypatch)
     assert _connect_daemon(tmp_path)._client.roles == [Roles.PLAYER]
+
+
+async def test_daemon_requests_album_art_for_mpris(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    created: dict[str, object] = {}
+
+    def create(**kwargs: object) -> SendspinClient:
+        created.update(kwargs)
+        return SendspinClient(**kwargs)
+
+    monkeypatch.setattr("sendspin.daemon.daemon.SendspinClient", create)
+
+    _install_mpris(monkeypatch, available=True)
+    _connect_daemon(tmp_path)
+    (channel,) = created["artwork_state"].channels
+    assert channel.source is ArtworkSource.ALBUM
+    assert channel.format is PictureFormat.JPEG
+
+    _connect_daemon(tmp_path, use_mpris=False)
+    assert created["artwork_state"] is None
+
+    _uninstall_mpris(monkeypatch)
+    _connect_daemon(tmp_path)
+    assert created["artwork_state"] is None

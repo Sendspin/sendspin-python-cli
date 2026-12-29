@@ -10,9 +10,16 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
 from aiosendspin.client import PairingSupport, SendspinClient
+from aiosendspin.models.artwork import ArtworkChannel, ArtworkStatePayload
 from aiosendspin.models.core import ServerCommandPayload
 from aiosendspin.models.player import ClientHelloPlayerSupport, SupportedAudioFormat
-from aiosendspin.models.types import PairAbortReason, PlayerCommand, Roles
+from aiosendspin.models.types import (
+    ArtworkSource,
+    PairAbortReason,
+    PictureFormat,
+    PlayerCommand,
+    Roles,
+)
 
 from sendspin.audio_devices import (
     AudioDevice,
@@ -86,8 +93,20 @@ class SendspinDaemon:
         """Create a new SendspinClient instance."""
         assert self._audio_handler is not None
         client_roles = [Roles.PLAYER]
+        artwork_state: ArtworkStatePayload | None = None
         if self._args.use_mpris and load_mpris() is not None:
-            client_roles.extend([Roles.METADATA, Roles.CONTROLLER])
+            client_roles.extend([Roles.METADATA, Roles.CONTROLLER, Roles.ARTWORK])
+            # aiosendspin-mpris exposes artwork channel 0 as mpris:artUrl
+            artwork_state = ArtworkStatePayload(
+                channels=[
+                    ArtworkChannel(
+                        source=ArtworkSource.ALBUM,
+                        format=PictureFormat.JPEG,
+                        width=512,
+                        height=512,
+                    ),
+                ]
+            )
 
         supported_formats = detect_supported_audio_formats(self._args.audio_device)
         if self._args.preferred_format is not None and self._args.force_preferred_format:
@@ -119,6 +138,7 @@ class SendspinDaemon:
             ],
             initial_volume=self._audio_handler.volume,
             initial_muted=self._audio_handler.muted,
+            artwork_state=artwork_state,
         )
 
     def _build_pairing_support(self) -> PairingSupport:
