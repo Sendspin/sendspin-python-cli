@@ -168,7 +168,14 @@ def detect_supported_audio_formats(
         List of supported audio formats: stereo and mono, then 5.1 and 7.1, each with
         FLAC formats first (preferred).
     """
-    sample_rates = [48000, 44100, 96000, 192000]
+    default_rates = [48000, 44100, 96000, 192000]
+    # Prefer the device's native rate so a 44100 Hz output is not resampled to 48000 Hz.
+    native_rate = round(device.sample_rate)
+    sample_rates = (
+        [native_rate, *(rate for rate in default_rates if rate != native_rate)]
+        if native_rate > 0
+        else default_rates
+    )
     bit_depths = [24, 16]
     supported: list[SupportedAudioFormat] = []
 
