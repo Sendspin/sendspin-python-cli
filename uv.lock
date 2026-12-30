@@ -2,9 +2,6 @@ version = 1
 revision = 5
 requires-python = ">=3.12"
 
-[manifest]
-overrides = [{ name = "aiosendspin", extras = ["server"], specifier = "~=14.0.1" }]
-
 [[package]]
 name = "aiohappyeyeballs"
 version = "2.6.1"
@@ -182,15 +179,15 @@ server = [
 
 [[package]]
 name = "aiosendspin-mpris"
-version = "3.0.0"
+version = "3.1.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "aiosendspin", extra = ["server"] },
+    { name = "aiosendspin" },
     { name = "mpris-api", marker = "sys_platform == 'linux'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/f9/d7/f2b232d22d929e7a68c5c9772904addbfe6c613da13fc83f33d430203a84/aiosendspin_mpris-3.0.0.tar.gz", hash = "sha256:8f61a5a0eae310f2941847c71ad5b04fbe08b376df86729c66d0b251390b26f2", size = 12863, upload-time = "2026-12-03T16:13:47.249Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/38/ed/d7aea0b3bc486f6428aa437a34681947055235864b71e6a52ae234f26a7e/aiosendspin_mpris-3.1.1.tar.gz", hash = "sha256:bd1c766cb98d53d6cc663900a41893c151d917f7dfb97dec3136a0903651c59d", size = 14118, upload-time = "2026-12-28T12:59:37.888Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/95/90/3d648b339e6e87f9edb51070e40f8cfffccc389b20709f7868efb506bfc8/aiosendspin_mpris-3.0.0-py3-none-any.whl", hash = "sha256:c0464dc81d2bdcf830874f2ba6cf89ce9e05e0926be7b1acc2c34e440afc99f0", size = 13293, upload-time = "2026-12-03T16:13:46.26Z" },
+    { url = "https://files.pythonhosted.org/packages/a8/29/3cb01f9fb33446d39627376236431557e382ed8d7f1dcfe187b4ab0bdb5e/aiosendspin_mpris-3.1.1-py3-none-any.whl", hash = "sha256:ac231ac795fca3f8f0b9bbffea8bff9d0b18e5d9afc778ff83ba8548beffe843", size = 14512, upload-time = "2026-12-28T12:59:36.936Z" },
 ]
 
 [[package]]
@@ -1398,7 +1395,7 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "aiosendspin", extras = ["server"], specifier = "~=14.0.1" },
-    { name = "aiosendspin-mpris", marker = "extra == 'mpris'", specifier = "~=3.0" },
+    { name = "aiosendspin-mpris", marker = "extra == 'mpris'", specifier = ">=3.1.1,<4" },
     { name = "av", specifier = ">=15.0.0" },
     { name = "codespell", marker = "extra == 'test'", specifier = "==2.4.1" },
     { name = "mypy", marker = "extra == 'test'", specifier = "==1.18.2" },
