@@ -41,7 +41,7 @@ sendspin = "sendspin.cli:main"
 
 [project.optional-dependencies]
 cast = ["pychromecast>=14.0.0"]
-mpris = ["aiosendspin-mpris~=3.0"]
+mpris = ["aiosendspin-mpris>=3.1.1,<4"]
 test = [
   "codespell==2.4.1",
   "mypy==1.18.2",
@@ -57,11 +57,6 @@ include = ["sendspin*"]
 
 [tool.setuptools.package-data]
 "sendspin.serve" = ["web/*"]
-
-[tool.uv]
-# No released aiosendspin-mpris allows aiosendspin 14 yet. Only the optional mpris extra needs
-# this override, and it only applies in this repository: that extra can't be installed elsewhere.
-override-dependencies = ["aiosendspin[server]~=14.0.1"]
 
 [tool.codespell]
 # ignore-words-list = ""
